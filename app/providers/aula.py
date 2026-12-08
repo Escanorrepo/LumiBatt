@@ -1,0 +1,333 @@
+# -*- coding: utf-8 -*-
+"""AULA / 狼蛛 / Sonix 2.4G 键盘电量（只读）。
+
+参考了三个开源实现后，按本项目的「读不到就不报」规则重写：
+
+* myfinder-device-battery（AULA F87ProV2 / F108Pro / 瓦尔基里 / 狼途等
+  Sonix 接收器）把厂商 App 的 USB 抓包整理成了两种查询；
+* BatteryHub 的 Keychron/ATK 键盘驱动说明了「接收器会装睡、不要每 30 秒
+  去叫醒它」这个关键经验；
+* Solaar 的 HID++ 多槽位经验用在本项目 logitech.py 的键盘侧。
+
+这里只实现协议本身，不抄界面、不猜字节。所有回复都必须：
+
+  * 长度恰好 32 字节（Windows 的 0 号报告会多带一个前导 0，先剥掉）；
+  * 回显正确的命令头；
+  * 电量在 1..100（0 视为键盘睡了/关了，不能当成真 0%）；
+  * 有校验的型号必须校验通过。
+
+支持的两种帧：
+
+1) AULA 0C45:FEFE（F87ProV2 / MINI 60 HE PRO 接收器）
+   集合 FF60:0061，33 字节 0 号报告。
+   请求：00 AA 10 18 00 ...（33 字节）
+   回复：55 10 18 00 ...，第 25 字节是电量。
+
+2) Sonix 05AC:024F（AULA F108Pro、狼途 LT95/LT75、瓦尔基里 VK99/VK75、
+   GANSS GS3104T/GS3108T 等）
+   同一集合，请求：00 20 01 00 ... 00 21（末字节是校验和）
+   回复：20 01 00 <电量> ... <第 31 字节为前 31 字节和的低 8 位>
+   某些固件只答 00 AA 10 18 00 设备信息查询，所以保留同集合回退。
+
+产品串是硬门禁：0C45 和 05AC 都被多家厂商复用，只凭 VID/PID 发查询会
+把别的键盘的电量读成这把键盘的。产品串不对就一行报文都不发。
+"""
+from __future__ import annotations
+
+import logging
+import time
+
+from app.core.device import Reading
+from app.providers.atk_proto import HidReportChannel
+from app.providers.base import Provider
+from ..core import diag
+
+LOGGER = logging.getLogger(__name__)
+
+AULA_VID = 0x0C45
+AULA_PID = 0xFEFE
+AULA_C_VID = 0x38A6
+AULA_C_PID = 0x2712
+AULA_C_DONGLE_VID = 0x0C45
+AULA_C_DONGLE_PID = 0xFEFC
+SONIX_VID = 0x05AC
+SONIX_PID = 0x024F
+
+# 接收器查询间隔：键盘自己决定什么时候睡，轮询太勤会把它反复叫醒。
+# 开源实现里 ATK/VGN、MCHOSE 都用了 10 分钟这个量级，这里取 5 分钟，
+# 面板打开时仍可手动刷新；线连键盘则每次轮询都问。
+RECEIVER_ASK_SEC = 300
+
+AULA_MODELS = {
+    "aula f87prov2d dongle": "AULA F87 Pro V2",
+    "mini 60 he pro dongle": "AULA MINI 60 HE PRO",
+    "aula f87prov2c": "AULA F87 Pro V2 C",
+    "aula f87 pro v2 c": "AULA F87 Pro V2 C",
+}
+AULA_C_DONGLE_MODELS = {
+    "aula f87prov2c dongle": "AULA F87 Pro V2 C",
+    "aula f87 pro v2 c dongle": "AULA F87 Pro V2 C",
+    "t87ultra-2.4g": "LANGTU T87 Ultra",
+    "mini60he max dongle": "AULA MINI60HE MAX",
+    "aula nova98 dongle": "AULA NOVA98",
+}
+
+SONIX_MODELS = {
+    "aula f108pro dongle": "AULA F108 Pro",
+    "f108pro dongle": "AULA F108 Pro",
+    "2.4g dongle": "2.4G 无线键盘（Sonix）",
+    "vk99pro wireless receiver": "瓦尔基里 VK99 Pro",
+    "vk 75 wireless receiver": "瓦尔基里 VK75",
+    "lt95pro-2.4g": "狼途 LT95 Pro",
+    "lt75pro-2.4g": "狼途 LT75 Pro",
+    "pd100m 2.4g": "PD100M 2.4G",
+    "t88-2.4g": "狼途 T88",
+    "gs3104t-pro 2.4g": "GANSS GS3104T-PRO",
+    "gs3108t-pro 2.4g": "GANSS GS3108T-PRO",
+}
+
+AULA_REQUEST = bytes([0x00, 0xAA, 0x10, 0x18] + [0] * 29)
+SONIX_REQUEST = bytes([0x00, 0x20, 0x01] + [0] * 29 + [0x21])
+AULA_C_REQUEST = bytes([0x00, 0xAA, 0x10, 0x38, 0x00, 0x00, 0x00, 0x01]
+                        + [0] * 57)
+AULA_C_DONGLE_REQUEST = bytes([0x00, 0xAA, 0x10, 0x18] + [0] * 29)
+
+
+def _payload(report, size=32):
+    """Windows 0 号报告带前导 0；hidapi 可能不带。两种都接受。"""
+    if not report:
+        return None
+    data = bytes(report)
+    if len(data) == size:
+        return data
+    if len(data) == size + 1 and data[0] == 0:
+        return data[1:]
+    return None
+
+
+def parse_aula(report):
+    """AULA F87ProV2 / MINI 60 HE PRO 32 字节回复 -> (pct, None, source)。"""
+    data = _payload(report)
+    if data is None or len(data) != 32:
+        return None
+    if data[0:4] != b"\x55\x10\x18\x00":
+        return None
+    pct = data[25]
+    if not 1 <= pct <= 100:
+        return None
+    # 协议没有给出可信的充电位，宁可不报，也不编一个“充电中”
+    return pct, None, "aula-aa"
+
+
+def parse_sonix(report):
+    """Sonix 05AC:024F 32 字节回复 -> (pct, None, source)。"""
+    data = _payload(report)
+    if data is None or len(data) != 32:
+        return None
+    if data[0:3] != b"\x20\x01\x00":
+        return None
+    if data[31] != (sum(data[:31]) & 0xFF):
+        return None
+    pct = data[3]
+    if not 1 <= pct <= 100:
+        return None
+    return pct, None, "sonix-20"
+
+
+def parse_sonix_fallback(report):
+    """部分 Sonix 固件只答 AA 10 18 00 设备信息查询。"""
+    data = _payload(report)
+    if data is None or len(data) != 32:
+        return None
+    if data[0:4] != b"\x55\x10\x18\x00":
+        return None
+    pct = data[25]
+    if not 1 <= pct <= 100:
+        return None
+    return pct, None, "sonix-aa"
+
+
+def parse_aula_c(report):
+    """AULA F87 Pro V2 C 的 65 字节 endpoint（38A6:2712）。"""
+    data = _payload(report, size=64)
+    if data is None or len(data) != 64:
+        return None
+    if data[0:4] != b"\x55\x10\x38\x00":
+        return None
+    if data[12:16] != b"\xA6\x38\x12\x27":
+        return None
+    pct = data[25]
+    if not 1 <= pct <= 100:
+        return None
+    return pct, None, "aula-c"
+
+
+def parse_aula_c_dongle(report):
+    """AULA F87 Pro V2 C / LANGTU T87 的 33 字节 Sonix dongle。"""
+    data = _payload(report)
+    if data is None or len(data) != 32:
+        return None
+    if data[0:4] != b"\x55\x10\x18\x00":
+        return None
+    if data[12:16] != b"\xA6\x38\x12\x27":
+        return None
+    pct = data[25]
+    if not 1 <= pct <= 100:
+        return None
+    return pct, None, "aula-c-dongle"
+
+
+def model_name_for(vid, pid, product):
+    product = (product or "").strip()
+    folded = product.casefold()
+    if vid == AULA_VID and pid == AULA_PID:
+        return AULA_MODELS.get(folded, "AULA 无线键盘")
+    if vid == AULA_C_VID and pid == AULA_C_PID:
+        return AULA_MODELS.get(folded, "AULA F87 Pro V2 C")
+    if vid == AULA_C_DONGLE_VID and pid == AULA_C_DONGLE_PID:
+        return AULA_C_DONGLE_MODELS.get(folded, "AULA / LANGTU 2.4G 键盘")
+    if vid == SONIX_VID and pid == SONIX_PID:
+        return SONIX_MODELS.get(folded, "Sonix 2.4G 无线键盘")
+    return product or "无线键盘"
+
+
+class AulaKeyboardProvider(Provider):
+    """AULA / 狼蛛 / Sonix 2.4G 键盘，只读电量。"""
+
+    name = "aula"
+    device_kind = "keyboard"
+
+    def __init__(self):
+        super().__init__()
+        self._ch = None
+        self._last = None
+        self._last_wall = 0.0
+        self._last_mono = 0.0
+        self.model_name = ""
+
+    def attach(self, dev):
+        super().attach(dev)
+        self._ch = None
+        self._last = None
+        self._last_wall = 0.0
+        self._last_mono = 0.0
+        self.model_name = model_name_for(
+            getattr(dev, "vid", 0), getattr(dev, "pid", 0),
+            getattr(dev, "product", ""))
+        return self
+
+    def read(self):
+        if self.dev is None:
+            return None
+
+        # 接收器上的键盘：错过冷却期就沿用上次真实读数，并明确标成 hold。
+        # Runtime 会把它显示成“上次 X 分钟前”，不会当成刚读到的。
+        if (self._last is not None
+                and time.monotonic() - self._last_mono < RECEIVER_ASK_SEC):
+            return Reading(self._last, charging=None, source="aula-hold",
+                           raw="cached")
+
+        if not self._ensure():
+            return None
+
+        vid = getattr(self.dev, "vid", 0)
+        pid = getattr(self.dev, "pid", 0)
+        page = int(getattr(self.dev, "usage_page", 0) or 0)
+        out_len = int(getattr(self.dev, "output_len", 0) or 0)
+        c_mode = ((vid, pid) == (AULA_C_VID, AULA_C_PID)
+                  or (page == 0xFF68 and out_len == 65))
+        c_dongle = ((vid, pid) == (AULA_C_DONGLE_VID, AULA_C_DONGLE_PID)
+                    or (page == 0xFF80 and out_len == 33))
+        sonix = (vid, pid) == (SONIX_VID, SONIX_PID)
+        for attempt in range(2):
+            if c_mode:
+                req, parser = AULA_C_REQUEST, parse_aula_c
+            elif c_dongle:
+                req, parser = AULA_C_DONGLE_REQUEST, parse_aula_c_dongle
+            elif sonix:
+                req, parser = SONIX_REQUEST, parse_sonix
+            else:
+                req, parser = AULA_REQUEST, parse_aula
+            try:
+                reply = self._ch.transact(req, match=self._match, timeout=0.5)
+            except Exception as exc:
+                diag.note("aula.read", "AULA 键盘查询失败", exc)
+                self._drop()
+                return None
+            parsed = parser(reply)
+            if parsed is None and sonix:
+                # 同集合的 AA 10 18 00 回退，只在这一个已通过产品串门禁的
+                # Sonix 接收器上发，不会扫别的键盘。
+                try:
+                    reply = self._ch.transact(AULA_REQUEST, match=self._match, timeout=0.5)
+                    parsed = parse_sonix_fallback(reply)
+                except Exception:
+                    parsed = None
+            if parsed is not None:
+                pct, charging, source = parsed
+                # F87 Pro V2 C 的 65 字节端点是有线连接时才出现；这类键盘
+                # 插线就是在充电。协议本身没有充电位，这里只在“确定是有线
+                # 端点”时补上，接收器路径仍然保持 charging=None，不编状态。
+                if c_mode and charging is None:
+                    charging = True
+                self._last = pct
+                self._last_wall = time.time()
+                self._last_mono = time.monotonic()
+                return Reading(pct, charging=charging, source=source, raw="32B")
+            if attempt == 0:
+                time.sleep(0.12)     # F87ProV2 空闲时第一枪常丢，第二枪才回
+        return None
+
+    def close(self):
+        self._drop()
+
+    # ------------------------------------------------------------ 内部
+    def _match(self, report):
+        data = _payload(report)
+        if data is None:
+            data = _payload(report, size=64)
+        if data is None:
+            return False
+        if len(data) == 32:
+            return (data[0:4] == b"\x55\x10\x18\x00"
+                    or data[0:3] == b"\x20\x01\x00")
+        if len(data) == 64:
+            return data[0:4] == b"\x55\x10\x38\x00"
+        return False
+
+    def _ensure(self):
+        if self._ch is not None:
+            return True
+        try:
+            vid = getattr(self.dev, "vid", 0)
+            pid = getattr(self.dev, "pid", 0)
+            page = int(getattr(self.dev, "usage_page", 0) or 0)
+            out_len = int(getattr(self.dev, "output_len", 0) or 0)
+            size = 65 if ((vid, pid) == (AULA_C_VID, AULA_C_PID)
+                          or (page == 0xFF68 and out_len == 65)) else 33
+            self._ch = HidReportChannel(
+                self.dev, report_id=0, buffer_size=size, timeout=0.5, retries=2)
+            self._ch.open()
+            return True
+        except Exception as exc:
+            LOGGER.debug("AULA 通道打不开：%s", exc)
+            self._ch = None
+            return False
+
+    def _drop(self):
+        if self._ch is not None:
+            try:
+                self._ch.close()
+            except Exception as exc:
+                diag.note("hid.close", "关闭 AULA 句柄失败", exc)
+            self._ch = None
+
+
+# 供 diag/测试使用，不参与运行
+__all__ = [
+    "AULA_VID", "AULA_PID", "AULA_C_VID", "AULA_C_PID",
+    "AULA_C_DONGLE_VID", "AULA_C_DONGLE_PID", "SONIX_VID", "SONIX_PID",
+    "AULA_REQUEST", "SONIX_REQUEST", "AULA_C_REQUEST", "AULA_C_DONGLE_REQUEST",
+    "AulaKeyboardProvider", "parse_aula", "parse_sonix", "parse_sonix_fallback",
+    "parse_aula_c", "parse_aula_c_dongle", "model_name_for",
+]

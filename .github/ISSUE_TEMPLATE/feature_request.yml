@@ -1,0 +1,28 @@
+name: 功能建议
+description: 新设备、新协议、界面或使用方式建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      placeholder: 例如“某款键盘在 2.4G 下读不到电量”
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望的方案
+      placeholder: 支持哪个型号、显示成什么样、是否需要新协议
+    validations:
+      required: false
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 设备 / 协议资料
+      description: 型号、VID/PID、连接方式、`设备扫描.bat` 输出、报文样本或官方驱动读数。
+    validations:
+      required: false

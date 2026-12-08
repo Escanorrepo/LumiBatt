@@ -1,0 +1,35 @@
+# Python
+*.pyc
+__pycache__/
+*.pyo
+*.pyd
+*.egg-info/
+.venv/
+venv/
+
+# 构建产物
+/dist/
+/build/*
+!/build/LumiBatt.spec
+!/build/version_info.txt
+
+# 运行时数据（每台机器自己的）
+/data/*
+!/data/models.json
+/config.json
+/config.json.bak
+/config.json.bad
+
+# 手工快照 / 本机诊断
+/backup/
+/diagnostics.txt
+/libs/
+
+# 自测截图
+/docs/qt_app_*.png
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,71 @@
+name: Bug 报告
+description: 设备读不到、读数不对、界面异常或安装问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认版本号、设备型号和连接方式。没有真实报文时不要猜电量；附上 `设备扫描.bat` 输出会快很多。
+
+  - type: input
+    id: version
+    attributes:
+      label: LumiBatt 版本
+      placeholder: 1.6.20
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 连接方式
+      options:
+        - 2.4G 接收器
+        - USB 有线
+        - 蓝牙
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号 / VID / PID
+      placeholder: ATK X1 PRO MAX / 373B:101B
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: 设备扫描输出
+      description: 运行 `设备扫描.bat`，把输出贴在这里；不要贴用户名或本机完整路径。
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果 / 实际结果
+      placeholder: 官方驱动显示 75%，LumiBatt 显示 100% 或 --
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 1. 插入接收器 2. 打开面板 3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图
+      description: 可附 `data/app.log` 相关片段或界面截图；请先删掉个人信息。
+      render: text
+    validations:
+      required: false

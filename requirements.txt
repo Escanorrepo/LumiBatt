@@ -1,0 +1,3 @@
+PySide6>=6.5
+# 可选：AirPods / BLE 0x180F 电量读取；没有它时程序会自动跳过 BLE 路线
+bleak>=0.22
