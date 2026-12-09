@@ -8,6 +8,7 @@ import ctypes
 import math
 import os
 import sys
+import threading
 import time
 import weakref
 
@@ -33,7 +34,7 @@ for _base in _bases:
 
 from PySide6.QtCore import (QEasingCurve, QByteArray, QEvent, QPoint,  # noqa: E402
                             QPointF, QPropertyAnimation, Property, QRectF, QSize,
-                            Qt, QTimer, QVariantAnimation)
+                            Qt, QTimer, QVariantAnimation, QThread, Signal)
 from PySide6.QtGui import (QColor, QConicalGradient, QCursor, QFont,  # noqa: E402
                            QFontMetrics, QPainter, QPainterPath,
                            QPainterPathStroker, QPen, QPixmap, QPolygonF)
@@ -42,9 +43,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,  # noqa:
                                QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QScrollArea, QSizePolicy,
-                               QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget, QDialog, QCheckBox,
+                               QProgressBar, QTextBrowser)
 
 from app.core import diag  # noqa: E402
+from app.core import updater  # noqa: E402
 from app.core.i18n import T, Tf, device_label  # noqa: E402
 
 # 关闭键的字形来自第三方图标库 qtawesome（MIT），但库本身只在构建期用：
@@ -2873,9 +2876,9 @@ class Popup(QWidget):
                 self._commit_edit()
         return super().eventFilter(obj, ev)
 
-    def _device_menu(self, dev_id, global_pos):
+    def _device_menu(self, dev_id, global_pos, order_key=None, kind_hint=None):
         if self.on_menu:
-            self.on_menu(dev_id, global_pos)
+            self.on_menu(dev_id, global_pos, order_key, kind_hint)
 
     def contextMenuEvent(self, ev):
         if self.mode == "device" and self.on_context:
@@ -3448,6 +3451,225 @@ class SortSheet(QWidget):
         super().closeEvent(ev)
         if self.on_close is not None:
             self.on_close()
+
+
+class UpdateDownloadThread(QThread):
+    """后台下载更新包，进度通过信号回 UI 线程。"""
+
+    progress = Signal(int, int)
+    done = Signal(bool, str)
+
+    def __init__(self, info, dest_dir, parent=None):
+        super().__init__(parent)
+        self.info = info
+        self.dest_dir = dest_dir
+        self.cancel = threading.Event()
+
+    def stop(self):
+        self.cancel.set()
+
+    def run(self):
+        try:
+            got = updater.download_release(
+                self.info, self.dest_dir,
+                progress=lambda done, total: self.progress.emit(done, total),
+                cancel=self.cancel)
+            self.done.emit(True, got.get("path") or "")
+        except Exception as exc:
+            self.done.emit(False, str(exc))
+
+
+class UpdateDialog(QDialog):
+    """发现新版本：说明更新内容，下载校验后静默安装并自动重启。"""
+
+    def __init__(self, parent, info, current, dest_dir, on_skip=None):
+        super().__init__(parent)
+        self.info = info
+        self.current = current
+        self.dest_dir = dest_dir
+        self.on_skip = on_skip
+        self._thread = None
+        self._done = False
+
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint |
+                            Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setModal(True)
+        self.setFixedWidth(480)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 16, 16, 16)
+        card = QFrame()
+        card.setObjectName("updateCard")
+        card.setStyleSheet(
+            f"QFrame#updateCard{{background:{CARD};border:1px solid {TRACK};"
+            "border-radius:18px;}}")
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(36)
+        shadow.setOffset(0, 10)
+        shadow.setColor(QColor(17, 24, 39, 60))
+        card.setGraphicsEffect(shadow)
+        outer.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(26, 22, 26, 22)
+        lay.setSpacing(10)
+
+        title = QLabel(Tf("发现新版本 {tag}", tag=info.get("tag") or ""))
+        themed(title, "color:{INK};font-size:19px;font-weight:700;")
+        asset = next((a for a in info.get("assets") or []
+                      if a.get("name", "").lower().endswith(".exe")
+                      and "setup" in a.get("name", "").lower()), {})
+        subtitle = QLabel(
+            Tf("当前 v{cur} · 安装包 {size}", cur=current,
+               size=updater.human_size(int(asset.get("size") or 0))))
+        themed(subtitle, "color:{INK2};font-size:12px;")
+        lay.addWidget(title)
+        lay.addWidget(subtitle)
+
+        notes = _clean_notes(info.get("notes") or "")
+        if notes:
+            box = QTextBrowser()
+            box.setPlainText(notes)
+            box.setFixedHeight(112)
+            box.setStyleSheet(
+                f"QTextBrowser{{background:{SEG};border:none;border-radius:10px;"
+                f"padding:8px 10px;color:{INK2};font-size:12px;}}")
+            lay.addWidget(box)
+
+        self.skip_box = QCheckBox(T("以后不再提示这个版本"))
+        themed(self.skip_box, "QCheckBox{{color:{INK2};font-size:12px;}}"
+              "QCheckBox::indicator{{width:15px;height:15px;}}")
+        lay.addWidget(self.skip_box)
+
+        self.progress_wrap = QWidget()
+        pw = QVBoxLayout(self.progress_wrap)
+        pw.setContentsMargins(0, 0, 0, 0)
+        pw.setSpacing(6)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setFixedHeight(8)
+        self.bar.setTextVisible(False)
+        self.bar.setStyleSheet(
+            f"QProgressBar{{background:{TRACK};border:none;border-radius:4px;}}"
+            f"QProgressBar::chunk{{background:{FOCUS};border-radius:4px;}}")
+        self.progress_text = QLabel("")
+        themed(self.progress_text, "color:{INK2};font-size:11px;")
+        pw.addWidget(self.bar)
+        pw.addWidget(self.progress_text)
+        self.progress_wrap.hide()
+        lay.addWidget(self.progress_wrap)
+
+        self.fail_text = QLabel("")
+        self.fail_text.setWordWrap(True)
+        themed(self.fail_text, "color:%s;font-size:12px;" % RED)
+        self.fail_text.hide()
+        lay.addWidget(self.fail_text)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addStretch()
+        self.btn_later = QPushButton(T("稍后"))
+        themed(self.btn_later, "QPushButton{{background:{SEG};color:{INK};"
+              "border:none;border-radius:9px;padding:7px 16px;font-size:13px;}}"
+              "QPushButton:hover{{background:{HOVER};}}")
+        self.btn_later.clicked.connect(self._later)
+        self.btn_update = QPushButton(T("立即更新"))
+        themed(self.btn_update, "QPushButton{{background:{FOCUS};color:#fff;"
+              "border:none;border-radius:9px;padding:7px 18px;font-size:13px;"
+              "font-weight:600;}}"
+              "QPushButton:hover{{background:#0A84FF;}}"
+              "QPushButton:disabled{{background:#C7D9FF;}}")
+        self.btn_update.clicked.connect(self._start)
+        row.addWidget(self.btn_later)
+        row.addWidget(self.btn_update)
+        lay.addLayout(row)
+
+    def _remember_skip(self):
+        if self.skip_box.isChecked() and self.on_skip and self.info.get("tag"):
+            self.on_skip(self.info["tag"])
+
+    def _later(self):
+        if self._thread is not None:
+            self._thread.stop()
+            return
+        self._remember_skip()
+        self.reject()
+
+    def closeEvent(self, ev):
+        if self._thread is not None and self._thread.isRunning():
+            self._thread.stop()
+        else:
+            self._remember_skip()
+        super().closeEvent(ev)
+
+    def keyPressEvent(self, ev):
+        if ev.key() == Qt.Key_Escape:
+            self._later()
+            return
+        super().keyPressEvent(ev)
+
+    def _start(self):
+        asset = next((a for a in self.info.get("assets") or []
+                      if a.get("name", "").lower().endswith(".exe")
+                      and "setup" in a.get("name", "").lower()), None)
+        if asset is None:
+            self._fail("发布页里没有 Setup 安装包")
+            return
+        self.skip_box.hide()
+        self.btn_update.setEnabled(False)
+        self.btn_update.setText(T("正在下载…"))
+        self.btn_later.setText(T("取消"))
+        self.progress_wrap.show()
+        self.fail_text.hide()
+        self._thread = UpdateDownloadThread(self.info, self.dest_dir, self)
+        self._thread.progress.connect(self._on_progress)
+        self._thread.done.connect(self._on_done)
+        self._thread.start()
+
+    def _on_progress(self, done, total):
+        total = total or 1
+        self.bar.setValue(min(1000, int(done * 1000 / total)))
+        self.progress_text.setText(
+            Tf("正在下载 {done} / {total}", done=updater.human_size(done),
+               total=updater.human_size(total)))
+
+    def _on_done(self, ok, payload):
+        self._thread = None
+        if not ok:
+            self._fail(payload or "下载中断或被取消")
+            return
+        self.progress_text.setText(T("校验通过，正在安装…"))
+        if not updater.run_installer(payload):
+            self._fail("安装程序启动失败")
+            return
+        self._done = True
+        QTimer.singleShot(700, QApplication.quit)
+
+    def _fail(self, reason):
+        self.btn_update.setEnabled(True)
+        self.btn_update.setText(T("重试"))
+        self.btn_later.setText(T("稍后"))
+        self.progress_wrap.hide()
+        page = self.info.get("url") or ""
+        self.fail_text.setText(Tf("自动更新失败：{why}", why=reason) +
+                               (f"\n{page}" if page else ""))
+        self.fail_text.show()
+
+
+def _clean_notes(body):
+    """把 Release 说明压成纯文本，最多 7 行，去掉 Markdown 符号。"""
+    lines = []
+    for raw in (body or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("!"):
+            continue
+        line = line.lstrip("-* ").replace("**", "").replace("`", "")
+        if line:
+            lines.append(line)
+        if len(lines) >= 7:
+            break
+    return "\n".join(lines)
 
 
 class Bubble(QWidget):

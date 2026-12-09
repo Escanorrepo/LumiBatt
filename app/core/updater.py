@@ -113,10 +113,11 @@ def _checksum_from_assets(assets, filename, timeout=TIMEOUT):
     return None
 
 
-def download_release(info, dest_dir, timeout=60):
+def download_release(info, dest_dir, timeout=60, progress=None, cancel=None):
     """下载匹配的安装包并校验；成功返回 {path, sha256, tag}。
 
     没有安装包或没有 SHA-256 时抛 ValueError —— 由界面转成“暂时不能更新”。
+    progress(done, total) 用于更新窗口的进度条；cancel 是 threading.Event。
     """
     assets = info.get("assets") or []
     installer = next((a for a in assets
@@ -131,7 +132,9 @@ def download_release(info, dest_dir, timeout=60):
     os.makedirs(dest_dir, exist_ok=True)
     dest = os.path.join(dest_dir, os.path.basename(installer["name"]))
     tmp = dest + ".part"
+    total = int(installer.get("size") or 0)
     digest = hashlib.sha256()
+    done = 0
     try:
         req = urllib.request.Request(installer["url"], headers={
             "User-Agent": "LumiBatt-updater",
@@ -139,11 +142,21 @@ def download_release(info, dest_dir, timeout=60):
         with urllib.request.urlopen(req, timeout=timeout) as resp, \
                 open(tmp, "wb") as fp:
             while True:
+                if cancel is not None and cancel.is_set():
+                    raise ValueError("下载已取消")
                 chunk = resp.read(CHUNK)
                 if not chunk:
                     break
                 fp.write(chunk)
                 digest.update(chunk)
+                done += len(chunk)
+                if progress is not None:
+                    try:
+                        progress(done, total or done)
+                    except Exception:
+                        pass
+        if total and os.path.getsize(tmp) != total:
+            raise ValueError("安装包大小不符，已丢弃下载文件")
         actual = digest.hexdigest()
         if actual.lower() != expected.lower():
             raise ValueError("SHA-256 校验不通过，已丢弃下载文件")
@@ -155,6 +168,36 @@ def download_release(info, dest_dir, timeout=60):
                 os.remove(tmp)
             except OSError as exc:
                 diag.note("updater.cleanup", "清理未完成的更新包失败", exc)
+
+
+def run_installer(path):
+    """静默拉起 Inno Setup；安装程序会 taskkill 旧实例，安装完自动重启。"""
+    import subprocess
+
+    if not path or not os.path.exists(path):
+        return False
+    try:
+        flags = 0
+        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        flags |= getattr(subprocess, "DETACHED_PROCESS", 0)
+        subprocess.Popen(
+            [path, "/SILENT", "/NORESTART"],
+            close_fds=True,
+            creationflags=flags,
+        )
+        return True
+    except Exception as exc:
+        diag.note("updater.install", "启动安装包失败", exc)
+        return False
+
+
+def human_size(num):
+    num = int(num or 0)
+    if num >= 1024 * 1024:
+        return f"{num / 1024 / 1024:.1f} MB"
+    if num >= 1024:
+        return f"{num / 1024:.0f} KB"
+    return f"{num} B"
 
 
 def open_release(url):

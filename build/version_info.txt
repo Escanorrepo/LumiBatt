@@ -3,8 +3,8 @@
 # 手改会被下次打包覆盖。版本号规则：主.次.修订，修订段三位补零（1.6.007）。
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 6, 28, 0),
-    prodvers=(1, 6, 28, 0),
+    filevers=(1, 6, 30, 0),
+    prodvers=(1, 6, 30, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -19,12 +19,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'LumiBatt contributors'),
           StringStruct('FileDescription', 'LumiBatt - 无线外设电量托盘'),
-          StringStruct('FileVersion', '1.6.28'),
+          StringStruct('FileVersion', '1.6.30'),
           StringStruct('InternalName', 'LumiBatt'),
           StringStruct('LegalCopyright', 'MIT License'),
           StringStruct('OriginalFilename', 'LumiBatt.exe'),
           StringStruct('ProductName', 'LumiBatt'),
-          StringStruct('ProductVersion', '1.6.28')
+          StringStruct('ProductVersion', '1.6.30')
         ]
       )
     ]),

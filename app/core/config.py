@@ -21,6 +21,10 @@ DEFAULTS = {
         "last_keep": "24h",         # 1h / 24h / 7d / forever
         # 检测到全屏程序（游戏/视频）时暂停轮询，退出全屏自动恢复
         "pause_fullscreen": False,
+        # 每个分类的主设备：{kind: 排序键}，不写卡片外观，只影响排序和默认停靠
+        "primary": {},
+        # 用户勾选“以后不再提示这个版本”后记住的 tag
+        "update_skip_version": "",
     },
     "alert": {
         "enabled": True,

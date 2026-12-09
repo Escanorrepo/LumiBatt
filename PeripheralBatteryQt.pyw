@@ -94,7 +94,7 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.28"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.30"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
 
@@ -558,16 +558,8 @@ class App:
         self._settings_page = None      # None＝设置首页（四个入口），否则是子页名
         self._new_version = None        # 查到的新版本号，供以后菜单提示用
         self._release = None            # 最近一次 release 信息（含 assets）
-        self._update_q = queue.Queue()  # 下载线程 → 主线程
-        self._update_busy = False
-        self._update_timer = QTimer()
-        self._update_timer.setInterval(300)
-        self._update_timer.timeout.connect(self.drain_update)
-        # 自动检查更新：启动 30 秒后一次，之后每 24 小时一次；
-        # 之前设置页写着“每天一次”但没真的起定时器，这里补上。
-        self._auto_update_timer = QTimer()
-        self._auto_update_timer.setInterval(24 * 3600 * 1000)
-        self._auto_update_timer.timeout.connect(self.check_update)
+        self._update_dialog = None
+
         self.popup = Popup(self.pages, self.settings_items, self.setting_click,
                            self.on_pick,
                            self.cfg.get("app", {}).get("last_pick", [0, 0, 0, 0]),
@@ -575,11 +567,10 @@ class App:
                            on_context=self.on_device_context,
                            on_rename=self.rename_commit)
         if self.cfg.get("app", {}).get("auto_update", True):
-            # 启动 30 秒后再查，别和读设备抢启动那几秒
-            QTimer.singleShot(30000, self.check_update)
-            self._auto_update_timer.start()
+            # 每次启动只查一次；不周期轮询，避免后台一直发请求打扰。
+            QTimer.singleShot(8000, self.check_update)
 
-        self.popup.on_open = self.enter_fast      # 点开就实时：按设定间隔读
+        self.popup.on_open = self._on_panel_open   # 点开就实时：先刷主设备，再按设定间隔读
         self.popup.on_settings_back = self.settings_back
         self.popup.on_history = self.load_history
         self.popup.on_history_range = self.load_history
@@ -806,9 +797,12 @@ class App:
                                   None, None, False,
                                   "ui_hs_" + _norm_name(au.get("name"))[:24]))
             order = ((self.cfg.get("app") or {}).get("order") or {}).get(kind)
-            if order:
-                rank = {d: i for i, d in enumerate(order)}
-                group.sort(key=lambda r: rank.get(_row_order_key(r), len(rank)))
+            primary = ((self.cfg.get("app") or {}).get("primary") or {}).get(kind)
+            if order or primary:
+                rank = {d: i for i, d in enumerate(order or [])}
+                group.sort(key=lambda r: (
+                    0 if _row_order_key(r) == primary else 1,
+                    rank.get(_row_order_key(r), len(rank))))
             out.append(_distinguish(group))
         return out
 
@@ -899,7 +893,10 @@ class App:
                 return
             kind = kind_hint or "kb"
             tab = {"mouse": 0, "kb": 1, "hs": 2, "pad": 3}.get(kind)
+            primary = ((self.cfg.get("app") or {}).get("primary") or {}).get(kind)
             menu = QMenu(self.popup)
+            act_primary = menu.addAction(
+                T("取消主设备") if primary == order_key else T("设为主设备"))
             act_order = menu.addAction(T("调整顺序…"))
             try:
                 peer = len([r for r in self.pages()[tab]
@@ -908,14 +905,19 @@ class App:
                 peer = 0
             act_order.setEnabled(peer >= 2)
             pick = menu.exec(global_pos)
-            if pick is act_order:
+            if pick is act_primary:
+                self.set_primary(kind, order_key)
+            elif pick is act_order:
                 self.open_sort(kind)
             return
+        kind = spec.get("kind") or "mouse"
         menu = QMenu(self.popup)
         act_rename = menu.addAction(T("重命名"))
+        primary = ((self.cfg.get("app") or {}).get("primary") or {}).get(kind)
+        act_primary = menu.addAction(
+            T("取消主设备") if primary == dev_id else T("设为主设备"))
         act_hist = menu.addAction(T("电量历史…"))
         menu.addSeparator()
-        kind = spec.get("kind") or "mouse"
         base = self.KIND_LOW.get(kind, int(self.cfg.get("alert", {}).get("low", 20)))
         cur = spec.get("alert_low")
         sub_low = menu.addMenu(T("低电提醒"))
@@ -949,6 +951,9 @@ class App:
         pick = menu.exec(global_pos)
         if pick is act_rename:
             self.popup.begin_rename(dev_id)
+            return
+        if pick is act_primary:
+            self.set_primary(kind, dev_id)
             return
         if pick is act_hist:
             name = spec.get("label") or dev_id
@@ -1175,10 +1180,10 @@ class App:
             ],
             "关于": [
                 {"key": "update", "kind": "action", "label": "检查更新",
-                 "sub": Tf("当前 v{v}；有新版只提示，不自动下载",
+                 "sub": Tf("当前 v{v}；有新版本会弹更新窗口",
                            v=APP_VERSION)},
                 {"key": "auto_update", "kind": "switch", "label": "自动检查更新",
-                 "sub": "启动 30 秒后查一次，之后每天一次",
+                 "sub": "每次启动 8 秒后查一次，不周期轮询",
                  "on": bool(app.get("auto_update", True))},
                 {"key": "reload", "kind": "action", "label": "重新加载配置",
                  "sub": "重读 config.json 与设备列表"},
@@ -1205,8 +1210,8 @@ class App:
                    and "setup" in a.get("name", "").lower()
                    for a in rel.get("assets") or []):
                 extra.append({"key": "download_update", "kind": "action",
-                              "label": "下载更新包",
-                              "sub": "下载后校验 SHA-256，不自动安装"})
+                              "label": "立即更新",
+                              "sub": "下载校验后静默安装并自动重启"})
             if rel.get("url"):
                 extra.append({"key": "update_page", "kind": "action",
                               "label": "打开发布页",
@@ -1334,6 +1339,25 @@ class App:
         rate = self.hist.drain_rate(dev_id, 24)
         sessions = self.hist.sessions(dev_id, days)
         self.popup.set_history(pts, days, rate=rate, sessions=sessions)
+
+    def _on_panel_open(self):
+        """面板打开时先刷一轮，再把每页的默认卡切到该分类的主设备。"""
+        self.enter_fast()
+        primary = (self.cfg.get("app") or {}).get("primary") or {}
+        if not primary:
+            return
+        try:
+            pages = self.pages()
+        except Exception:
+            return
+        for tab, kind in enumerate(("mouse", "kb", "hs", "pad")):
+            key = primary.get(kind)
+            if not key or tab >= len(pages):
+                continue
+            for i, row in enumerate(pages[tab]):
+                if _row_order_key(row) == key:
+                    self.popup.tab_idx[tab] = i
+                    break
 
     def enter_fast(self):
         self._fast = True
@@ -1553,7 +1577,7 @@ class App:
             self.check_update(manual=True)
             return
         elif key == "download_update":
-            self.download_update()
+            self.show_update_dialog(self._release or {}, manual=True)
             return
         elif key == "update_page":
             self.open_update_page()
@@ -1561,10 +1585,7 @@ class App:
         elif key == "auto_update":
             app["auto_update"] = bool(delta)
             if delta:
-                self._auto_update_timer.start()
-                QTimer.singleShot(30000, self.check_update)
-            else:
-                self._auto_update_timer.stop()
+                QTimer.singleShot(8000, self.check_update)
         elif key == "reload":
             self.reload()
             return
@@ -1581,18 +1602,20 @@ class App:
         self.popup.refresh()
 
     def check_update(self, manual=False):
-        """查 GitHub 最新 release：有新版只提示，不自动下载或安装。"""
+        """查 GitHub 最新 release：有新版弹更新窗口，可一键下载安装。"""
+        if not manual and not self.cfg.get("app", {}).get("auto_update", True):
+            return
         info = updater.release_info(APP_VERSION)
         self._release = info
         tag = info.get("tag")
         if info.get("newer"):
-            if not manual and tag == self._new_version:
-                return          # 自动检查每天一次，同一个版本不重复弹
+            skip = str(self.cfg.get("app", {}).get("update_skip_version") or "")
+            if not manual and tag == skip:
+                log(f"跳过已忽略的更新版本 {tag}")
+                return
             self._new_version = tag
             log(f"发现新版本 {tag}（{info.get('url') or '无发布页'}）")
-            self.notify(T("发现新版本"),
-                        Tf("{tag} 已发布，当前是 v{v}。可在“关于”里下载并校验安装包。",
-                           tag=tag, v=APP_VERSION), "info", force=True)
+            self.show_update_dialog(info)
             if self._settings_page:
                 self.popup.set_settings_page(self._settings_page)
             return
@@ -1610,55 +1633,35 @@ class App:
         if self._settings_page:
             self.popup.set_settings_page(self._settings_page)
 
-    def download_update(self):
-        """后台下载安装包并校验 SHA-256；只落盘，不替用户运行。"""
-        info = self._release or {}
+    def show_update_dialog(self, info, manual=False):
+        """打开自动更新窗口；下载、校验、静默安装都在窗口里完成。"""
         if not info.get("newer"):
             self.notify(T("暂时不能更新"), T("先检查更新，确认有新版再说。"),
                         "info", force=True)
             return
-        if getattr(self, "_update_busy", False):
-            self.notify(T("正在下载更新"), T("更新包已经在下载了，别急。"),
-                        "info", force=True)
+        if self._update_dialog is not None and self._update_dialog.isVisible():
             return
-        self._update_busy = True
-        self.notify(T("开始下载更新"), T("下载完成后会校验 SHA-256，校验不过就丢弃。"),
-                    "info", force=True)
-
-        def work():
-            try:
-                got = updater.download_release(
-                    info, os.path.join(DATA_DIR, "updates"))
-                self._update_q.put(("ok", got))
-            except Exception as exc:
-                self._update_q.put(("err", str(exc)))
-
-        threading.Thread(target=work, name="update-download",
-                         daemon=True).start()
-        self._update_timer.start()
-
-    def drain_update(self):
+        dlg = ui_mod.UpdateDialog(
+            self.popup, info, APP_VERSION, os.path.join(DATA_DIR, "updates"),
+            on_skip=self.remember_update_skip)
+        self._update_dialog = dlg
         try:
-            kind, payload = self._update_q.get_nowait()
-        except queue.Empty:
+            dlg.exec()
+        finally:
+            self._update_dialog = None
+
+    def remember_update_skip(self, tag):
+        self.cfg.setdefault("app", {})["update_skip_version"] = str(tag or "")
+        try:
+            config.save(CONFIG_PATH, self.cfg)
+        except OSError as exc:
+            log(f"写更新忽略版本失败: {exc}")
             return
-        self._update_timer.stop()
-        self._update_busy = False
-        if kind == "ok":
-            log(f"更新包已下载并校验：{payload.get('path')}")
-            self.notify(
-                T("更新包已就绪"),
-                Tf("{name} 已通过 SHA-256 校验，双击即可安装。",
-                   name=os.path.basename(payload.get("path", ""))),
-                "ok", force=True)
-            try:
-                QDesktopServices.openUrl(
-                    QUrl.fromLocalFile(os.path.dirname(payload.get("path", ""))))
-            except Exception as exc:
-                diag.note("update.folder", "打开更新目录失败", exc)
-        else:
-            log(f"下载更新失败：{payload}")
-            self.notify(T("下载更新失败"), str(payload), "warn", force=True)
+        log(f"以后不再提示更新版本 {tag}")
+
+    def download_update(self):
+        """兼容旧入口：打开同一个自动更新窗口。"""
+        self.show_update_dialog(self._release or {})
 
     def open_update_page(self):
         url = (self._release or {}).get("url")
@@ -2772,6 +2775,35 @@ class App:
                     self.notify(T("设备已接入"),
                                Tf("{name} 接上了", name=rt.label), "ok",
                                icon="plug")
+
+    def set_primary(self, kind, key):
+        """把一台设备设成这一分类的主设备：排第一、打开面板默认停它。
+
+        只记录排序键，不在卡片上加星标或绿色文字；再点一次取消。
+        """
+        if not kind or not key:
+            return
+        app = self.cfg.setdefault("app", {})
+        primary = app.setdefault("primary", {})
+        tab = {"mouse": 0, "kb": 1, "hs": 2, "pad": 3}.get(kind)
+        if primary.get(kind) == key:
+            primary.pop(kind, None)
+            label = "取消主设备"
+        else:
+            primary[kind] = key
+            label = "设为主设备"
+            try:
+                keys = [_row_order_key(r) for r in self.pages()[tab]
+                        if _row_order_key(r)]
+            except Exception:
+                keys = []
+            order = [key] + [d for d in keys if d != key]
+            app.setdefault("order", {})[kind] = order
+            if tab is not None:
+                self.popup.tab_idx[tab] = 0
+        if self._save_cfg():
+            log(f"{label} {kind} → {key}")
+        self.popup.refresh()
 
     def open_sort(self, kind):
         """调顺序：把这一类里能排的设备按当前顺序列出来，拖完写回配置。"""
