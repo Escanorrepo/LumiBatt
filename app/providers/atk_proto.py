@@ -352,8 +352,12 @@ class HidReportChannel:
                                         name="atk-hid-reader", daemon=True)
         self._reader.start()
 
-    def transact(self, buf: bytes, *, match=None) -> bytes:
-        """写出并等待满足 ``match`` 的应答（常驻读线程负责收）。"""
+    def transact(self, buf: bytes, *, match=None,
+                 timeout: float | None = None) -> bytes:
+        """写出并等待满足 ``match`` 的应答（常驻读线程负责收）。
+
+        ``timeout`` 为单次覆盖；不传时沿用通道创建时的 ``self._timeout``。
+        """
         self._ensure_reader()
         # 等上一轮读线程真正退出读窗口，再清队列：否则它的迟到帧可能
         # 刚好落在“清空”之后，被当成本轮应答。空闲时这一步 0 开销。
@@ -366,11 +370,12 @@ class HidReportChannel:
                 break
         self._halt.clear()
         self._go.set()
+        wait_sec = self._timeout if timeout is None else max(0.01, timeout)
         try:
             for attempt in range(1, self._retries + 1):
                 if not self._write_once(buf):
                     raise AtkProtocolError("写输出报失败")
-                deadline = time.monotonic() + self._timeout
+                deadline = time.monotonic() + wait_sec
                 while time.monotonic() < deadline:
                     try:
                         reply = self._inbox.get(

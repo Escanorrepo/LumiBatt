@@ -29,8 +29,13 @@
    回复：20 01 00 <电量> ... <第 31 字节为前 31 字节和的低 8 位>
    某些固件只答 00 AA 10 18 00 设备信息查询，所以保留同集合回退。
 
-产品串是硬门禁：0C45 和 05AC 都被多家厂商复用，只凭 VID/PID 发查询会
-把别的键盘的电量读成这把键盘的。产品串不对就一行报文都不发。
+3) CompX 3554:FA09（AULA F87Pro / F75 / F99 Pro 2.4G 键盘）
+   FF02:0002，报告 ID 0x13，20 字节；请求 13 05 ...
+   回复 13 0A 01 00 04 <fw> <电量> 01 ...；byte[6] 电量，byte[7]=1 无线。
+   参考开源 Dark_Siders/keyboard-control 的 aula_f75.rs（2026-12 实机复核）。
+
+产品串是硬门禁：0C45、05AC 和 3554 都被多家厂商复用，只凭 VID/PID 发查询
+会把别的键盘的电量读成这把键盘的。产品串不对就一行报文都不发。
 """
 from __future__ import annotations
 
@@ -52,6 +57,12 @@ AULA_C_DONGLE_VID = 0x0C45
 AULA_C_DONGLE_PID = 0xFEFC
 SONIX_VID = 0x05AC
 SONIX_PID = 0x024F
+
+# CompX 3554:FA09 键盘接收器（AULA F87Pro / F75 / F99 Pro 同协议）
+AULA_WL_VID = 0x3554
+AULA_WL_PID = 0xFA09
+AULA_WL_REPORT_ID = 0x13
+AULA_WL_MODEL = "AULA F87Pro / 狼蛛 2.4G 键盘"
 
 # 接收器查询间隔：键盘自己决定什么时候睡，轮询太勤会把它反复叫醒。
 # 开源实现里 ATK/VGN、MCHOSE 都用了 10 分钟这个量级，这里取 5 分钟，
@@ -91,6 +102,8 @@ SONIX_REQUEST = bytes([0x00, 0x20, 0x01] + [0] * 29 + [0x21])
 AULA_C_REQUEST = bytes([0x00, 0xAA, 0x10, 0x38, 0x00, 0x00, 0x00, 0x01]
                         + [0] * 57)
 AULA_C_DONGLE_REQUEST = bytes([0x00, 0xAA, 0x10, 0x18] + [0] * 29)
+# CompX 3554:FA09：输出报 0x13（20 字节），查询帧 13 05 ...
+AULA_WL_REQUEST = bytes([0x13, 0x05] + [0] * 18)
 
 
 def _payload(report, size=32):
@@ -177,6 +190,29 @@ def parse_aula_c_dongle(report):
     return pct, None, "aula-c-dongle"
 
 
+def parse_aula_wl(report):
+    """CompX 3554:FA09 键盘接收器的 20 字节无线电量回复。
+
+    实机回复样本：
+      13 0a 01 00 04 05 64 01 ... 8c
+    byte[6] = 电量（0x64 = 100），byte[7] = 0x01 表示无线键盘。
+    只接受这个固定头 + type=1 + 1..100；0 视为睡眠/关机，不当成真 0%。
+    """
+    data = bytes(report) if report else b""
+    if len(data) == 21 and data[0] == 0:
+        data = data[1:]       # 某些 Windows 集合会带一个前导 0
+    if len(data) != 20:
+        return None
+    if data[0:5] != b"\x13\x0a\x01\x00\x04":
+        return None
+    if data[7] != 0x01:       # 1 = 无线键盘；其它类型不采信
+        return None
+    pct = data[6]
+    if not 1 <= pct <= 100:
+        return None
+    return pct, None, "aula-wl"
+
+
 def model_name_for(vid, pid, product):
     product = (product or "").strip()
     folded = product.casefold()
@@ -186,6 +222,8 @@ def model_name_for(vid, pid, product):
         return AULA_MODELS.get(folded, "AULA F87 Pro V2 C")
     if vid == AULA_C_DONGLE_VID and pid == AULA_C_DONGLE_PID:
         return AULA_C_DONGLE_MODELS.get(folded, "AULA / LANGTU 2.4G 键盘")
+    if vid == AULA_WL_VID and pid == AULA_WL_PID:
+        return AULA_WL_MODEL
     if vid == SONIX_VID and pid == SONIX_PID:
         return SONIX_MODELS.get(folded, "Sonix 2.4G 无线键盘")
     return product or "无线键盘"
@@ -239,13 +277,18 @@ class AulaKeyboardProvider(Provider):
         c_dongle = ((vid, pid) == (AULA_C_DONGLE_VID, AULA_C_DONGLE_PID)
                     or (page == 0xFF80 and out_len == 33))
         sonix = (vid, pid) == (SONIX_VID, SONIX_PID)
-        for attempt in range(2):
+        wireless = ((vid, pid) == (AULA_WL_VID, AULA_WL_PID)
+                    or (page == 0xFF02 and out_len == 20))
+        attempts = 3 if wireless else 2
+        for attempt in range(attempts):
             if c_mode:
                 req, parser = AULA_C_REQUEST, parse_aula_c
             elif c_dongle:
                 req, parser = AULA_C_DONGLE_REQUEST, parse_aula_c_dongle
             elif sonix:
                 req, parser = SONIX_REQUEST, parse_sonix
+            elif wireless:
+                req, parser = AULA_WL_REQUEST, parse_aula_wl
             else:
                 req, parser = AULA_REQUEST, parse_aula
             try:
@@ -273,9 +316,12 @@ class AulaKeyboardProvider(Provider):
                 self._last = pct
                 self._last_wall = time.time()
                 self._last_mono = time.monotonic()
-                return Reading(pct, charging=charging, source=source, raw="32B")
-            if attempt == 0:
-                time.sleep(0.12)     # F87ProV2 空闲时第一枪常丢，第二枪才回
+                raw = "20B" if wireless else "32B"
+                return Reading(pct, charging=charging, source=source, raw=raw)
+            if attempt < attempts - 1:
+                # CompX 3554:FA09 在键盘空闲时会睡在链路上；连续敲键/挪动
+                # 后重试才能拿到回复。普通 Sonix 接收器仍然用原来的短间隔。
+                time.sleep(0.3 if wireless else 0.12)
         return None
 
     def close(self):
@@ -283,6 +329,11 @@ class AulaKeyboardProvider(Provider):
 
     # ------------------------------------------------------------ 内部
     def _match(self, report):
+        raw = bytes(report) if report else b""
+        if len(raw) == 20 and raw[0:2] == b"\x13\x0a":
+            return True
+        if len(raw) == 21 and raw[0] == 0 and raw[1:3] == b"\x13\x0a":
+            return True
         data = _payload(report)
         if data is None:
             data = _payload(report, size=64)
@@ -303,10 +354,18 @@ class AulaKeyboardProvider(Provider):
             pid = getattr(self.dev, "pid", 0)
             page = int(getattr(self.dev, "usage_page", 0) or 0)
             out_len = int(getattr(self.dev, "output_len", 0) or 0)
-            size = 65 if ((vid, pid) == (AULA_C_VID, AULA_C_PID)
-                          or (page == 0xFF68 and out_len == 65)) else 33
-            self._ch = HidReportChannel(
-                self.dev, report_id=0, buffer_size=size, timeout=0.5, retries=2)
+            wireless = ((vid, pid) == (AULA_WL_VID, AULA_WL_PID)
+                        or (page == 0xFF02 and out_len == 20))
+            if wireless:
+                self._ch = HidReportChannel(
+                    self.dev, report_id=AULA_WL_REPORT_ID, buffer_size=20,
+                    timeout=1.2, retries=1)
+            else:
+                size = 65 if ((vid, pid) == (AULA_C_VID, AULA_C_PID)
+                              or (page == 0xFF68 and out_len == 65)) else 33
+                self._ch = HidReportChannel(
+                    self.dev, report_id=0, buffer_size=size,
+                    timeout=0.5, retries=2)
             self._ch.open()
             return True
         except Exception as exc:
@@ -327,7 +386,10 @@ class AulaKeyboardProvider(Provider):
 __all__ = [
     "AULA_VID", "AULA_PID", "AULA_C_VID", "AULA_C_PID",
     "AULA_C_DONGLE_VID", "AULA_C_DONGLE_PID", "SONIX_VID", "SONIX_PID",
-    "AULA_REQUEST", "SONIX_REQUEST", "AULA_C_REQUEST", "AULA_C_DONGLE_REQUEST",
-    "AulaKeyboardProvider", "parse_aula", "parse_sonix", "parse_sonix_fallback",
-    "parse_aula_c", "parse_aula_c_dongle", "model_name_for",
+    "AULA_WL_VID", "AULA_WL_PID", "AULA_WL_REPORT_ID",
+    "AULA_REQUEST", "AULA_WL_REQUEST", "SONIX_REQUEST",
+    "AULA_C_REQUEST", "AULA_C_DONGLE_REQUEST",
+    "AulaKeyboardProvider", "parse_aula", "parse_aula_wl", "parse_sonix",
+    "parse_sonix_fallback", "parse_aula_c", "parse_aula_c_dongle",
+    "model_name_for",
 ]

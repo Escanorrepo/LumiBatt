@@ -13,7 +13,7 @@ LumiBatt shows battery levels for mice, keyboards, headsets and controllers when
 - Per-device tray icons with battery rings, a Qt panel and a settings window.
 - Real-value guard: charging jumps over 8 percentage points are treated as firmware false-full readings and are not published.
 - `full` is shown only when the protocol explicitly reports it; `100% + charging` alone is not “full”.
-- Device families: Logitech HID++, ATK / VGN / VXE, MCHOSE (GLW / QHW), AULA / LANGTU, PMO / WOB, Razer, Windows Bluetooth properties and BLE 0x180F.
+- Device families: Logitech HID++, ATK / VGN / VXE, MCHOSE (GLW / QHW), AULA / LANGTU, PMO / WOB, Razer, Windows Bluetooth properties and BLE 0x180F. AULA F87Pro on the CompX 3554:FA09 receiver is measured on hardware; F75 / F99 Pro share the protocol but were not individually verified.
 - 122 catalog entries, including 25 keyboards. “Protocol regression” means real packet samples and tests; it does not mean every model was tested on hardware.
 - Six UN languages: Chinese, English, French, Russian, Spanish, Arabic.
 - History chart, low-battery alerts with hysteresis and quiet hours, auto update check with SHA-256 verification, `--json` / `--text` / `--list` CLI.
@@ -43,7 +43,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1
 py -3 -m unittest discover -s tests -t .
 ```
 
-174 tests pass; 2 are skipped when PySide6 / GUI is unavailable.
+179 tests pass; GUI tests are skipped when PySide6 is unavailable.
 
 ## Privacy
 

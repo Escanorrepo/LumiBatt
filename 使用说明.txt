@@ -1,4 +1,4 @@
-LumiBatt v1.6.20（Windows 10 / 11，64 位）
+LumiBatt v1.6.21（Windows 10 / 11，64 位）
 =========================================
 
 怎么用
@@ -38,6 +38,8 @@ LumiBatt v1.6.20（Windows 10 / 11，64 位）
 - 罗技 HID++ 2.0 鼠标、键盘、耳机（接收器 / 蓝牙）
 - ATK / VGN / VXE、MCHOSE（GLW / QHW）、AULA / 狼蛛、狼途、瓦尔基里、GANSS、
   PMO / WOB 的 2.4G 键鼠协议族
+- AULA F87Pro / 狼蛛 CompX 2.4G 键盘（3554:FA09；F87Pro 已实机读到，
+  F75 / F99 Pro 同协议但未逐一实机）
 - Windows 能报电量的蓝牙键鼠 / 耳机 / 音箱
 - BLE 标准电池服务（0x180F）
 - 认不出的 HID 外设：设置 → 设备 → 校准新设备，对得上实际电量才采用

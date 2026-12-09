@@ -89,6 +89,24 @@
 
 ---
 
+## 7. AULA / 狼蛛 CompX 3554:FA09 2.4G 键盘
+
+- 实现：`app/providers/aula.py` 的 `parse_aula_wl()` / `AULA_WL_REQUEST`
+- 来源（开源，Rust）：<https://gitlab.com/dark_siders/keyboard-control>
+  `src/devices/aula_f75.rs`，2026-12 在 F87Pro 接收器上复核
+- 通道：`usage_page 0xFF02`，`usage 0x0002`，输入/输出各 20 字节，
+  报告 ID `0x13`
+- 请求：`13 05` + 18 个 `00`
+- 应答：`13 0A 01 00 04 <fw> <电量> 01 ...`；
+  `byte[6]` 电量（0x64=100），`byte[7]=1` 表示无线键盘
+- 真实性门禁：固定头、`type=1`、电量 `1..100`；`0` 视为睡眠/关机，
+  不显示 0%。协议没有充电位，`charging=None`，不编闪电
+- 实测：F87Pro 接收器 `3554:FA09`，回复 `13 0A 01 00 04 05 64 01 … 8C`，
+  100%；键盘睡在链路上时无应答，需要敲键唤醒
+- F75 / F99 Pro 共用该协议，但本机只对 F87Pro 做了实机验证
+
+---
+
 ## 新增一个厂商要改哪几处
 
 1. `app/providers/<厂商>.py`：实现 `attach / read / close`，返回 `Reading(pct, charging=…)`

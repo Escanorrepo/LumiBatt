@@ -19,12 +19,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'LumiBatt contributors'),
           StringStruct('FileDescription', 'LumiBatt - 无线外设电量托盘'),
-          StringStruct('FileVersion', '1.6.20'),
+          StringStruct('FileVersion', '1.6.21'),
           StringStruct('InternalName', 'LumiBatt'),
           StringStruct('LegalCopyright', 'MIT License'),
           StringStruct('OriginalFilename', 'LumiBatt.exe'),
           StringStruct('ProductName', 'LumiBatt'),
-          StringStruct('ProductVersion', '1.6.20')
+          StringStruct('ProductVersion', '1.6.21')
         ]
       )
     ]),

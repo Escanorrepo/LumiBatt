@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""键盘协议回归：AULA/狼蛛、Sonix、ATK/VGN、MCHOSE 与型号门禁。
+"""键盘协议回归：AULA/狼蛛、Sonix、CompX、ATK/VGN、MCHOSE 与型号门禁。
 
-这些测试只喂 32/64 字节的协议样本，不枚举本机 HID；本机没有这些键盘，
-所以不能宣称实机通过。真机结论要靠舍友那台机器上的读数验证。
+测试主要喂 20/32/64 字节协议样本，不枚举本机 HID；F87Pro 的 20 字节
+样本来自本机实机接收器，其余型号仍靠真机复测，不能凭样本宣称实机通过。
 """
 from __future__ import annotations
 
@@ -18,9 +18,10 @@ if ROOT not in sys.path:
 from app.core import catalog  # noqa: E402
 from app.core import registry  # noqa: E402
 from app.providers.aula import (  # noqa: E402
-    AULA_C_DONGLE_REQUEST, AULA_C_REQUEST, AULA_REQUEST, SONIX_REQUEST,
-    AulaKeyboardProvider, model_name_for, parse_aula, parse_aula_c,
-    parse_aula_c_dongle, parse_sonix, parse_sonix_fallback)
+    AULA_C_DONGLE_REQUEST, AULA_C_REQUEST, AULA_REQUEST, AULA_WL_REQUEST,
+    SONIX_REQUEST, AulaKeyboardProvider, model_name_for, parse_aula,
+    parse_aula_c, parse_aula_c_dongle, parse_aula_wl, parse_sonix,
+    parse_sonix_fallback)
 from app.providers.atk_kb import build_request, is_vgn, parse_reply  # noqa: E402
 from app.providers.mchose_kb import build_request as mchose_request  # noqa: E402
 from app.providers.mchose_kb import parse_reply as mchose_parse  # noqa: E402
@@ -104,6 +105,51 @@ class AulaTests(unittest.TestCase):
                          (100, None, "aula-c-dongle"))
         data[12:16] = b"\x00\x00\x00\x00"
         self.assertIsNone(parse_aula_c_dongle(bytes(data)))
+
+    def test_aula_wl_request_and_sample(self):
+        """3554:FA09 CompX 接收器：F87Pro 实机回复样本。"""
+        self.assertEqual(len(AULA_WL_REQUEST), 20)
+        self.assertEqual(AULA_WL_REQUEST[:2], b"\x13\x05")
+        sample = bytes([0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01]
+                       + [0] * 11 + [0x8C])
+        self.assertEqual(len(sample), 20)
+        self.assertEqual(parse_aula_wl(sample), (100, None, "aula-wl"))
+        self.assertEqual(parse_aula_wl(bytes([0]) + sample),
+                         (100, None, "aula-wl"))
+
+    def test_aula_wl_rejects_zero_type_and_bad_header(self):
+        sample = bytearray([0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01]
+                           + [0] * 11 + [0x8C])
+        sample[6] = 0
+        self.assertIsNone(parse_aula_wl(bytes(sample)))
+        sample[6] = 100
+        sample[7] = 0x02
+        self.assertIsNone(parse_aula_wl(bytes(sample)))
+        sample[7] = 0x01
+        sample[0] = 0x12
+        self.assertIsNone(parse_aula_wl(bytes(sample)))
+
+    def test_aula_wl_model_name(self):
+        self.assertEqual(
+            model_name_for(0x3554, 0xFA09, "2.4G Wireless Receiver"),
+            "AULA F87Pro / 狼蛛 2.4G 键盘")
+
+    def test_aula_wl_provider_reads_20_byte_sample(self):
+        class FakeChannel:
+            def transact(self, req, match=None, timeout=0):
+                return bytes([0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01]
+                             + [0] * 11 + [0x8C])
+
+        p = AulaKeyboardProvider()
+        p.dev = a_dev(0x3554, 0xFA09, 0xFF02, 20, "2.4G Wireless Receiver",
+                      usage=2)
+        p._ch = FakeChannel()
+        got = p.read()
+        self.assertIsNotNone(got)
+        self.assertEqual(got.pct, 100)
+        self.assertIsNone(got.charging)
+        self.assertEqual(got.source, "aula-wl")
+        self.assertEqual(got.raw, "20B")
 
     def test_cable_endpoint_marks_charging_without_inventing_pct(self):
         """F87 Pro V2 C 的有线端点：协议没有充电位，但插线就是充电。
@@ -266,6 +312,20 @@ class CatalogGateTests(unittest.TestCase):
             a_dev(0x05AC, 0x024F, 0xFF60, 33, "AULA F108Pro Dongle", usage=0x61))
         self.assertIsNotNone(spec)
         self.assertEqual(spec["provider"], "aula")
+
+    def test_aula_wl_f87pro_gate(self):
+        spec = catalog.suggest_spec(
+            a_dev(0x3554, 0xFA09, 0xFF02, 20, "2.4G Wireless Receiver", usage=2))
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec["provider"], "aula")
+        self.assertEqual(spec["kind"], "keyboard")
+        self.assertEqual(spec["usage_page"], "0xFF02")
+        # 同一个 VID/PID 下的 17 字节鼠标集合不能当成键盘电量通道
+        self.assertIsNone(catalog.suggest_spec(
+            a_dev(0x3554, 0xFA09, 0xFF02, 17, "2.4G Wireless Receiver", usage=2)))
+        # 产品串不对不发查询
+        self.assertIsNone(catalog.suggest_spec(
+            a_dev(0x3554, 0xFA09, 0xFF02, 20, "Other Receiver", usage=2)))
 
     def test_f87_v2c_endpoint_gate(self):
         spec = catalog.suggest_spec(

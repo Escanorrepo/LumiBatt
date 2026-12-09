@@ -140,9 +140,14 @@ _CATALOG = [
           fields={"usage": 0x0092, "note": "线连优先，每次轮询都问"},
           note="同接收器协议；线连时不受 5 分钟冷却"),
 
-    # ---- 其它只登记、不读取的键盘
-    Entry(0x3554, "FA09", "CompX", "2.4G 键盘接收器", "", 0xFF02, "keyboard", "D",
-          note="20 字节厂商集合，无电量字段"),
+    # ---- AULA / 狼蛛 CompX 2.4G 键盘（F87Pro 本机实测，F75/F99 Pro 同协议）
+    Entry(0x3554, "FA09", "AULA 狼蛛 / CompX",
+          "F87Pro / F75 / F99 Pro 2.4G 键盘", "aula", 0xFF02, "keyboard", "A",
+          min_input_len=20, min_output_len=20,
+          product_hint=("2.4g wireless receiver", "2.4g keyboard"),
+          fields={"usage": 0x0002, "input_len": 20, "output_len": 20},
+          note="0x13/0x05 查询；byte[6] 电量，byte[7]=1 无线才采信；"
+               "F87Pro 实机 100%，同协议型号未逐一实机"),
 
     # ---- MCHOSE / CompX 鼠标：0xFF01，65 字节
     Entry(0x3837, "1014", "MCHOSE", "A7 V3 8K", "mchose", 0xFF01, "mouse", "B"),

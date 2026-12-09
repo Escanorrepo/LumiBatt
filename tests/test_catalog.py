@@ -27,7 +27,7 @@ class LookupTests(unittest.TestCase):
         self.assertIsNone(catalog.lookup(0x9999, 0x0001))
 
     def test_keyboard_without_channel(self):
-        self.assertTrue(catalog.no_channel(0x3554, 0xFA09))
+        self.assertFalse(catalog.no_channel(0x3554, 0xFA09))
         self.assertTrue(catalog.no_channel(0x048D, 0xC102))
         self.assertFalse(catalog.no_channel(0x046D, 0xC53F))
 
@@ -52,7 +52,7 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(spec["usage_page"], "0xFF04")
 
     def test_no_channel_never_autoadds(self):
-        self.assertIsNone(catalog.suggest_spec(dev(0x3554, 0xFA09, 0xFF02, 20)))
+        self.assertIsNone(catalog.suggest_spec(dev(0x048D, 0xC102, 0xFF89, 20)))
 
     def test_protocol_known_model_is_autoaddable(self):
         # 雷柏 VT3S：协议来自第三方实机记录，本程序有被动监听读取器；
