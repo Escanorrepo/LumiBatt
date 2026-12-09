@@ -57,3 +57,4 @@ MIT for LumiBatt's own code. PySide6 / Qt are LGPL-3.0 and are shipped as replac
 
 See `CONTRIBUTING.md`. New device support needs a real packet sample, the device model / VID / PID / connection type, and tests. Do not add guessed battery percentages.
 
+

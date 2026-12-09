@@ -94,9 +94,14 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.25"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.26"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
+
+# 面板打开/收起两档轮询：打开时用户要“现在”，200ms 一次（实际受单次 HID
+# 读取耗时限制）；收起后 5 秒一次，少唤醒键盘/鼠标。
+PANEL_POLL_MS = 200
+BACKGROUND_POLL_SEC = 5
 
 # HID 插拔指纹的比对节奏（毫秒）。枚举一次 5~7ms，收起时没必要 1.5 秒一次。
 WATCH_SLOW = 30000          # 事件通知兜底：插拔由 WM_DEVICECHANGE 即时叫醒
@@ -1269,9 +1274,12 @@ class App:
         return sec
 
     def apply_poll(self):
-        """窗口开着按用户设的秒数读（实时）；收起后 30 秒一次（省电、少唤醒鼠标）。"""
-        sec = self.interval() if self._fast else max(30, self.interval())
-        self.poll.start(sec * 1000)
+        """面板打开 200ms 一档（毫秒级体感）；收起后至少 5 秒一次。"""
+        if self._fast:
+            self.poll.start(PANEL_POLL_MS)
+        else:
+            sec = max(BACKGROUND_POLL_SEC, self.interval())
+            self.poll.start(sec * 1000)
 
     def settings_back(self):
         """设置子页的返回键：在子页里退回首页；已在首页返回 False，交给弹窗自己关。"""
@@ -2438,8 +2446,10 @@ class App:
         for rt in self.runtimes:
             if getattr(rt, "busy", False):
                 continue                 # 上一轮还没读完，不重复排队
-            if not force and now < getattr(rt, "next_due", 0.0) - 0.5:
-                continue                 # 尊重退避；留 0.5 秒容差防定时器抖动
+            if not force and now < getattr(rt, "next_due", 0.0) - 0.5 \
+                    and not rt.online:
+                continue                 # 离线设备仍尊重退避；在线设备按
+                                          # 面板 200ms / 收起 5s 的定时器走
             if retry and not rt.online and getattr(rt.provider, "dev", None) is None:
                 # 只补“压根没绑上”的；句柄还在但读不到是设备自己睡了，别去撬它
                 try:

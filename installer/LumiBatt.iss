@@ -14,7 +14,7 @@
 
 #define MyAppName "LumiBatt"
 #ifndef MyAppVersion
-#define MyAppVersion "1.6.25"
+#define MyAppVersion "1.6.26"
 #endif
 #define MyAppPublisher "LumiBatt contributors"
 #define MyAppExeName "LumiBatt.exe"
@@ -165,4 +165,5 @@ begin
       DeleteUserData();
   end;
 end;
+
 
