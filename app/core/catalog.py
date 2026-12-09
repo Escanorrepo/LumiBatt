@@ -145,7 +145,8 @@ _CATALOG = [
           "F87Pro / F75 / F99 Pro 2.4G 键盘", "aula", 0xFF02, "keyboard", "A",
           min_input_len=20, min_output_len=20,
           product_hint=("2.4g wireless receiver", "2.4g keyboard"),
-          fields={"usage": 0x0002, "input_len": 20, "output_len": 20},
+          fields={"usage": 0x0002, "input_len": 20, "output_len": 20,
+                  "poll_sec": 5},
           note="0x13/0x05 查询；byte[6] 电量，byte[7]=1 无线才采信；"
                "F87Pro 实机 100%，同协议型号未逐一实机"),
 

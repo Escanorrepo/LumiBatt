@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/release-1.6.21-blue)
+![Version](https://img.shields.io/badge/release-1.6.23-blue)
 
 ![LumiBatt 设备面板](docs/dev_home.png)
 
@@ -207,4 +207,4 @@ py -3 -m unittest discover -s tests -t .
 
 ## 版本号
 
-按微信式 `主.次.修订`：`1.6.21`，修订最多到 99，再进 `1.7.0`。不补零。
+按微信式 `主.次.修订`：`1.6.23`，修订最多到 99，再进 `1.7.0`。不补零。

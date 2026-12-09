@@ -14,7 +14,7 @@
 
 #define MyAppName "LumiBatt"
 #ifndef MyAppVersion
-#define MyAppVersion "1.6.21"
+#define MyAppVersion "1.6.23"
 #endif
 #define MyAppPublisher "LumiBatt contributors"
 #define MyAppExeName "LumiBatt.exe"

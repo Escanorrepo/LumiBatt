@@ -94,7 +94,7 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.21"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.23"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
 
@@ -2040,6 +2040,7 @@ class App:
         self.popup.show_at(self.anchor())
 
     def open_settings(self):
+        self.discover_async()
         self.popup.show_at(self.anchor())
         if self.popup.mode != "settings":
             self.popup.toggle_mode()
@@ -2053,6 +2054,9 @@ class App:
                 # 光标在任务栏上，本来就在面板外面。别再弹回来，不然关不掉
                 pass
             else:
+                # 打开面板时再补一次自动发现：键盘在启动时睡着的话，
+                # 启动那一轮试读会没应答；用户来点托盘时键盘通常已经醒了。
+                self.discover_async()
                 self.ensure_theme()
                 self.popup.show_at(self.anchor())
         elif reason == QSystemTrayIcon.Context:
@@ -2408,6 +2412,9 @@ class App:
         self.on_device_change()
 
     def tick(self, force=False):
+        # 手动刷新时也补一次自动发现：键盘刚被敲醒，这次大概率能应答。
+        if force:
+            self.discover_async()
         # 全屏游戏/视频：不主动问设备，退出全屏后下一轮自动恢复。
         # 手动刷新（force）和面板打开时不受影响，用户要的永远是“现在”。
         if not force and self._pause_for_fullscreen():
