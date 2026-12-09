@@ -94,7 +94,7 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.24"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.25"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
 
@@ -729,9 +729,13 @@ class App:
                 # 已经离线时更不能挂“充电中”：卡片要明确是“已断开”。
                 charging = bool(rt.online) and getattr(
                     rt, "charging_live", bool(rt.charging))
-                sleeping = (not charging) and (
+                sleeping = kind == "mouse" and (not charging) and (
                     holding or (not rt.online and pair_here
                                and not rt.spec.get("bus")))
+                # 键盘/耳机/手柄没有“休眠”这个概念：设备在位但读不到，
+                # 只显示“未响应”，不把鼠标的休眠状态套到它们身上。
+                unresponsive = (kind != "mouse" and not rt.online
+                                and pair_here and not rt.spec.get("bus"))
                 ref = getattr(rt, "live_ts", 0.0) if holding else rt.ts
                 # 充电瞬间的假满电不发布：卡片改成“充电中 · 电量待稳定”，
                 # 不把旧值或 100% 冒充当前电量。旧值只作为“上次可信”备注。
@@ -756,7 +760,8 @@ class App:
                               charging, kind,
                               getattr(rt, "transport", None), age, est,
                               rt.id, False, sleeping,
-                              bool(getattr(rt, "full", False)), last_pct))
+                              bool(getattr(rt, "full", False)), last_pct,
+                              unresponsive))
             if kind == "kb":
                 for kb in keyboards:
                     product = kb["product"] or ""
@@ -2004,7 +2009,8 @@ class App:
                     bits.append(T("充电中"))
                 elif not rt.online:
                     bits.append(T("上次"))
-                elif getattr(rt, "slept", False):
+                elif getattr(rt, "slept", False) and (
+                        getattr(rt, "kind", None) or rt.spec.get("kind")) == "mouse":
                     bits.append(T("休眠中"))
                 act = QAction("   ".join(bits), menu)
                 act.triggered.connect(

@@ -1,4 +1,4 @@
-LumiBatt v1.6.24（Windows 10 / 11，64 位）
+LumiBatt v1.6.25（Windows 10 / 11，64 位）
 =========================================
 
 怎么用
@@ -81,3 +81,4 @@ Setup 是 per-user 安装，不弹 UAC；开始菜单有快捷方式，可选桌
 ----
 自有代码 MIT；界面基于 Qt / PySide6（LGPL-3.0），以动态库形式随包提供，
 可以用同名、接口兼容的 Qt 库替换 _internal 下的 DLL。详见 THIRD_PARTY_NOTICES.md。
+

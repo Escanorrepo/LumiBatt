@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/release-1.6.24-blue)
+![Version](https://img.shields.io/badge/release-1.6.25-blue)
 
 ![LumiBatt 设备面板](docs/dev_home.png)
 
@@ -47,7 +47,7 @@ LumiBatt 的原则很简单：
 | 雷蛇 | ⚠️ 未实机 | 90 字节 feature report，按 uchroma 公开协议实现 |
 | AULA / 狼蛛 F87 Pro V2、MINI 60 HE PRO | ✅ 协议回归 | `0C45:FEFE`，FF60:0061，AA 10 18 00 查询；产品串硬门禁 |
 | AULA F87 Pro V2 C / LANGTU T87 Ultra / NOVA98 | ✅ 协议回归 | `38A6:2712` 65 字节端点 + `0C45:FEFC` 33 字节接收器；identity `A6 38 12 27` 必须匹配 |
-| AULA F87Pro / 狼蛛 CompX 2.4G 键盘 | ✅ F87Pro 实机 | `3554:FA09`，FF02:0002，20 字节；`13 05` 查询，byte[6] 电量、byte[7]=1 才采信；F75/F99 Pro 同协议未逐一实机 |
+| AULA F87Pro / 狼蛛 CompX 2.4G 键盘 | ✅ F87Pro 实机 | `3554:FA09`，FF02:0002，20 字节；`13 4A 01` → `13 CA` → `13 05`；`13 4A` 带充/满电标志，`13 05` 只给电量；F75/F99 Pro 同协议未逐一实机 |
 | AULA F108 Pro / 狼途 / 瓦尔基里 / GANSS | ✅ 协议回归 | `05AC:024F`，20 01 查询 + AA 10 18 00 回退，校验和必须通过 |
 | ATK / VGN / VXE 2.4G 键盘 | ✅ 协议回归 | 320F:5088/5055、373B:1012/305F，FF1C:0092，04 序号帧；VGN 用 06 字节 |
 | MCHOSE G75 V2 / G87 V2 / K99 V3 | ✅ 协议回归 | 3837:3033，GLW 55/AA 65 字节，size + offset + payload 校验 |
@@ -175,7 +175,7 @@ installer\                Inno Setup 与构建脚本
 py -3 -m unittest discover -s tests -t .
 ```
 
-当前回归：**180 条通过（GUI 测试在无 PySide6 环境时跳过）**。覆盖充电假跳变、协议帧、型号门禁、配置迁移、历史会话、i18n、版本号进位、更新包 SHA-256 等。
+当前回归：**182 条通过（GUI 测试在无 PySide6 环境时跳过）**。覆盖充电假跳变、协议帧、型号门禁、配置迁移、历史会话、i18n、版本号进位、更新包 SHA-256 等。
 
 ## 隐私与安全
 
@@ -207,4 +207,5 @@ py -3 -m unittest discover -s tests -t .
 
 ## 版本号
 
-按微信式 `主.次.修订`：`1.6.24`，修订最多到 99，再进 `1.7.0`。不补零。
+按微信式 `主.次.修订`：`1.6.25`，修订最多到 99，再进 `1.7.0`。不补零。
+

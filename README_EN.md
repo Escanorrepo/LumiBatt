@@ -43,7 +43,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1
 py -3 -m unittest discover -s tests -t .
 ```
 
-180 tests pass; GUI tests are skipped when PySide6 is unavailable.
+182 tests pass; GUI tests are skipped when PySide6 is unavailable.
 
 ## Privacy
 
@@ -56,3 +56,4 @@ MIT for LumiBatt's own code. PySide6 / Qt are LGPL-3.0 and are shipped as replac
 ## Contributing
 
 See `CONTRIBUTING.md`. New device support needs a real packet sample, the device model / VID / PID / connection type, and tests. Do not add guessed battery percentages.
+

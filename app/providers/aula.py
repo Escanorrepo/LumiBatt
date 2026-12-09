@@ -30,9 +30,11 @@
    某些固件只答 00 AA 10 18 00 设备信息查询，所以保留同集合回退。
 
 3) CompX 3554:FA09（AULA F87Pro / F75 / F99 Pro 2.4G 键盘）
-   FF02:0002，报告 ID 0x13，20 字节；请求 13 05 ...
-   回复 13 0A 01 00 04 <fw> <电量> 01 ...；byte[6] 电量，byte[7]=1 无线。
-   参考开源 Dark_Siders/keyboard-control 的 aula_f75.rs（2026-12 实机复核）。
+   FF02:0002，报告 ID 0x13，20 字节。
+   按“信息更多优先”的顺序查询：13 4A 01（Octans/Bytech 20B，byte[5]
+   电量、byte[6] 高半字节=充电、低半字节=满电）→ 13 CA → 13 05
+   （keyboard-control 的纯电量回退；回复 13 0A 01 00 04 <fw> <电量> 01）。
+   0 视为键盘睡了/关了，不当成真 0%。
 
 产品串是硬门禁：0C45、05AC 和 3554 都被多家厂商复用，只凭 VID/PID 发查询
 会把别的键盘的电量读成这把键盘的。产品串不对就一行报文都不发。
@@ -102,7 +104,21 @@ SONIX_REQUEST = bytes([0x00, 0x20, 0x01] + [0] * 29 + [0x21])
 AULA_C_REQUEST = bytes([0x00, 0xAA, 0x10, 0x38, 0x00, 0x00, 0x00, 0x01]
                         + [0] * 57)
 AULA_C_DONGLE_REQUEST = bytes([0x00, 0xAA, 0x10, 0x18] + [0] * 29)
-# CompX 3554:FA09：输出报 0x13（20 字节），查询帧 13 05 ...
+# CompX 3554:FA09：输出报 0x13（20 字节）。
+# 开源 Octans 对同一颗接收器优先用 13 4A（带充/满电标志），再退 13 CA；
+# keyboard-control 的 13 05 只给电量。这里按“信息更多优先”的顺序试：
+#   13 4A 01 ... -> 13 CA ... -> 13 05 ...
+def _wl_request(cmd: int, param: int = 0) -> bytes:
+    out = bytearray(20)
+    out[0] = AULA_WL_REPORT_ID
+    out[1] = cmd
+    out[2] = param
+    out[19] = sum(out[:19]) & 0xFF
+    return bytes(out)
+
+
+AULA_WL_REQUEST_4A = _wl_request(0x4A, 0x01)
+AULA_WL_REQUEST_CA = _wl_request(0xCA, 0x00)
 AULA_WL_REQUEST = bytes([0x13, 0x05] + [0] * 18)
 
 
@@ -188,6 +204,35 @@ def parse_aula_c_dongle(report):
     if not 1 <= pct <= 100:
         return None
     return pct, None, "aula-c-dongle"
+
+
+def parse_aula_wl_4a(report):
+    """CompX 3554:FA09 的 13 4A 回复（AULA HUB / Bytech 20B 协议）。
+
+    实机/开源 Octans 验证的帧形：
+      13 4A 01 00 <ver> <电量> <flags> ... <checksum>
+    byte[5] = 电量 1..100；byte[6] 高半字节 1 = 充电，低半字节 1 = 充满。
+    byte[7..18] 保留；byte[19] 是前 19 字节和的低 8 位（部分固件填 0，按 0 放行）。
+    没有充电位时 charging=False，不用 None 伪装成“不知道”。
+    """
+    data = bytes(report) if report else b""
+    if len(data) == 21 and data[0] == 0:
+        data = data[1:]
+    if len(data) != 20:
+        return None
+    if data[0:4] != b"\x13\x4A\x01\x00":
+        return None
+    if not 2 <= data[4] <= 14:
+        return None
+    pct = data[5]
+    if not 1 <= pct <= 100:
+        return None
+    if data[19] not in (0, sum(data[:19]) & 0xFF):
+        return None
+    flags = data[6]
+    chg = ((flags >> 4) & 0x0F) == 1
+    full = (flags & 0x0F) == 1
+    return pct, bool(chg), "aula-4a", bool(chg and full and pct >= 95)
 
 
 def parse_aula_wl(report):
@@ -282,7 +327,32 @@ class AulaKeyboardProvider(Provider):
         if not self._ensure():
             return None
 
-        attempts = 3 if wireless else 2
+        # CompX 2.4G 键盘：按“信息更多优先”的顺序真问，不吃 hold。
+        # 13 4A 带充/满电标志；13 CA 是 LEOBOG/Bytech 变体；13 05 是
+        # keyboard-control 的纯电量回退。任何一档失败都继续下一档。
+        if wireless:
+            variants = (
+                (AULA_WL_REQUEST_4A, parse_aula_wl_4a),
+                (AULA_WL_REQUEST_CA, parse_aula_wl_4a),
+                (AULA_WL_REQUEST, parse_aula_wl),
+            )
+            for req, parser in variants:
+                for attempt in range(2):
+                    try:
+                        reply = self._ch.transact(
+                            req, match=self._match, timeout=0.55)
+                    except Exception as exc:
+                        diag.note("aula.read", "AULA 2.4G 查询失败", exc)
+                        break
+                    parsed = parser(reply)
+                    if parsed is not None:
+                        return self._accept(parsed, "20B")
+                    if attempt == 0:
+                        time.sleep(0.3)
+            self._drop()
+            return None
+
+        attempts = 2
         for attempt in range(attempts):
             if c_mode:
                 req, parser = AULA_C_REQUEST, parse_aula_c
@@ -290,8 +360,6 @@ class AulaKeyboardProvider(Provider):
                 req, parser = AULA_C_DONGLE_REQUEST, parse_aula_c_dongle
             elif sonix:
                 req, parser = SONIX_REQUEST, parse_sonix
-            elif wireless:
-                req, parser = AULA_WL_REQUEST, parse_aula_wl
             else:
                 req, parser = AULA_REQUEST, parse_aula
             try:
@@ -310,22 +378,25 @@ class AulaKeyboardProvider(Provider):
                 except Exception:
                     parsed = None
             if parsed is not None:
-                pct, charging, source = parsed
-                # F87 Pro V2 C 的 65 字节端点是有线连接时才出现；这类键盘
-                # 插线就是在充电。协议本身没有充电位，这里只在“确定是有线
-                # 端点”时补上，接收器路径仍然保持 charging=None，不编状态。
-                if c_mode and charging is None:
-                    charging = True
-                self._last = pct
-                self._last_wall = time.time()
-                self._last_mono = time.monotonic()
-                raw = "20B" if wireless else "32B"
-                return Reading(pct, charging=charging, source=source, raw=raw)
+                return self._accept(parsed, "32B", c_mode)
             if attempt < attempts - 1:
-                # CompX 3554:FA09 在键盘空闲时会睡在链路上；连续敲键/挪动
-                # 后重试才能拿到回复。普通 Sonix 接收器仍然用原来的短间隔。
-                time.sleep(0.3 if wireless else 0.12)
+                time.sleep(0.12)
         return None
+
+    def _accept(self, parsed, raw, c_mode=False):
+        """把协议解析结果落到 Reading；C 口有线端点补 charging。"""
+        pct, charging, source = parsed[:3]
+        full = parsed[3] if len(parsed) > 3 else None
+        # F87 Pro V2 C 的 65 字节端点是有线连接时才出现；这类键盘
+        # 插线就是在充电。协议本身没有充电位，这里只在“确定是有线
+        # 端点”时补上，接收器路径仍然保持 charging=None，不编状态。
+        if c_mode and charging is None:
+            charging = True
+        self._last = pct
+        self._last_wall = time.time()
+        self._last_mono = time.monotonic()
+        return Reading(pct, charging=charging, source=source,
+                       raw=raw, full=full)
 
     def close(self):
         self._drop()
@@ -333,9 +404,10 @@ class AulaKeyboardProvider(Provider):
     # ------------------------------------------------------------ 内部
     def _match(self, report):
         raw = bytes(report) if report else b""
-        if len(raw) == 20 and raw[0:2] == b"\x13\x0a":
+        if len(raw) == 20 and raw[0:2] in (b"\x13\x0a", b"\x13\x4a", b"\x13\xca"):
             return True
-        if len(raw) == 21 and raw[0] == 0 and raw[1:3] == b"\x13\x0a":
+        if len(raw) == 21 and raw[0] == 0 and raw[1:3] in (
+                b"\x13\x0a", b"\x13\x4a", b"\x13\xca"):
             return True
         data = _payload(report)
         if data is None:
@@ -390,9 +462,11 @@ __all__ = [
     "AULA_VID", "AULA_PID", "AULA_C_VID", "AULA_C_PID",
     "AULA_C_DONGLE_VID", "AULA_C_DONGLE_PID", "SONIX_VID", "SONIX_PID",
     "AULA_WL_VID", "AULA_WL_PID", "AULA_WL_REPORT_ID",
-    "AULA_REQUEST", "AULA_WL_REQUEST", "SONIX_REQUEST",
+    "AULA_REQUEST", "AULA_WL_REQUEST", "AULA_WL_REQUEST_4A",
+    "AULA_WL_REQUEST_CA", "SONIX_REQUEST",
     "AULA_C_REQUEST", "AULA_C_DONGLE_REQUEST",
-    "AulaKeyboardProvider", "parse_aula", "parse_aula_wl", "parse_sonix",
+    "AulaKeyboardProvider", "parse_aula", "parse_aula_wl",
+    "parse_aula_wl_4a", "parse_sonix",
     "parse_sonix_fallback", "parse_aula_c", "parse_aula_c_dongle",
     "model_name_for",
 ]

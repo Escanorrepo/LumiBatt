@@ -20,8 +20,10 @@ from app.core import catalog  # noqa: E402
 from app.core import registry  # noqa: E402
 from app.providers.aula import (  # noqa: E402
     AULA_C_DONGLE_REQUEST, AULA_C_REQUEST, AULA_REQUEST, AULA_WL_REQUEST,
+    AULA_WL_REQUEST_4A, AULA_WL_REQUEST_CA,
     SONIX_REQUEST, AulaKeyboardProvider, model_name_for, parse_aula,
-    parse_aula_c, parse_aula_c_dongle, parse_aula_wl, parse_sonix,
+    parse_aula_c, parse_aula_c_dongle, parse_aula_wl, parse_aula_wl_4a,
+    parse_sonix,
     parse_sonix_fallback)
 from app.providers.atk_kb import build_request, is_vgn, parse_reply  # noqa: E402
 from app.providers.mchose_kb import build_request as mchose_request  # noqa: E402
@@ -130,6 +132,35 @@ class AulaTests(unittest.TestCase):
         sample[0] = 0x12
         self.assertIsNone(parse_aula_wl(bytes(sample)))
 
+    def test_aula_wl_4a_has_charging_flag(self):
+        """Octans 同款 13 4A：byte[6] 高半字节 1 = 充电。"""
+        sample = bytes([0x13, 0x4A, 0x01, 0x00, 0x04, 0x64, 0x10]
+                       + [0] * 12 + [0xD6])
+        self.assertEqual(len(sample), 20)
+        self.assertEqual(parse_aula_wl_4a(sample),
+                         (100, True, "aula-4a", False))
+        full = bytearray(sample)
+        full[6] = 0x11
+        full[19] = 0xD7
+        self.assertEqual(parse_aula_wl_4a(bytes(full)),
+                         (100, True, "aula-4a", True))
+        self.assertEqual(len(AULA_WL_REQUEST_4A), 20)
+        self.assertEqual(AULA_WL_REQUEST_4A[:3], b"\x13\x4A\x01")
+        self.assertEqual(len(AULA_WL_REQUEST_CA), 20)
+        self.assertEqual(AULA_WL_REQUEST_CA[:2], b"\x13\xCA")
+
+    def test_aula_wl_4a_rejects_bad_checksum_and_header(self):
+        sample = bytearray([0x13, 0x4A, 0x01, 0x00, 0x04, 0x64, 0x10]
+                           + [0] * 12 + [0xD6])
+        sample[19] = 0x00
+        self.assertEqual(parse_aula_wl_4a(bytes(sample)),
+                         (100, True, "aula-4a", False))  # 0 = 老固件不填校验
+        sample[19] = 0xAA
+        self.assertIsNone(parse_aula_wl_4a(bytes(sample)))
+        sample[19] = 0xD6
+        sample[1] = 0x0A
+        self.assertIsNone(parse_aula_wl_4a(bytes(sample)))
+
     def test_aula_wl_model_name(self):
         self.assertEqual(
             model_name_for(0x3554, 0xFA09, "2.4G Wireless Receiver"),
@@ -159,8 +190,8 @@ class AulaTests(unittest.TestCase):
 
             def transact(self, req, match=None, timeout=0):
                 self.calls += 1
-                return bytes([0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01]
-                             + [0] * 11 + [0x8C])
+                return bytes([0x13, 0x4A, 0x01, 0x00, 0x04, 0x64, 0x10]
+                             + [0] * 12 + [0xD6])
 
         p = AulaKeyboardProvider()
         p.dev = a_dev(0x3554, 0xFA09, 0xFF02, 20, "2.4G Wireless Receiver",
@@ -171,7 +202,8 @@ class AulaTests(unittest.TestCase):
         got = p.read()
         self.assertIsNotNone(got)
         self.assertEqual(got.pct, 100)
-        self.assertEqual(got.source, "aula-wl")
+        self.assertTrue(got.charging)
+        self.assertEqual(got.source, "aula-4a")
         self.assertEqual(p._ch.calls, 1)
 
     def test_cable_endpoint_marks_charging_without_inventing_pct(self):
@@ -415,3 +447,4 @@ class RegistryExactMatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

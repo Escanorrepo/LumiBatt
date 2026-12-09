@@ -615,7 +615,8 @@ class Tile(QFrame):
 
     def update_row(self, label, model, pct, online, charging, kind,
                    transport=None, age=0, estimate="", dev_id=None,
-                   stub=False, sleeping=False, full=False, last_pct=None):
+                   stub=False, sleeping=False, full=False, last_pct=None,
+                   unresponsive=False):
         ink = INK if (online or stub or sleeping) else INK2
         # 休眠时保留本来该有的颜色（由圆环自己压半透明），灰成一片反而看不出电量
         color = level_color(pct, charging) if (online or sleeping) else INK2
@@ -634,14 +635,20 @@ class Tile(QFrame):
         self._set_name(label, ink)
         self._set_model(self._raw_model)
         sub = T("等待接入") if stub else (
-            T("休眠中") if sleeping else (
-                T("已充满") if self._full else (
-                    T("充电中") if (online and charging) else (
-                        T("已连接") if online else (
-                            T("已断开 · 上次读数") if pct is not None else T("未接入"))))))
+            T("未响应") if unresponsive else (
+                T("休眠中") if sleeping else (
+                    T("已充满") if self._full else (
+                        T("充电中") if (online and charging) else (
+                            T("已连接") if online else (
+                                T("已断开 · 上次读数") if pct is not None else T("未接入")))))))
         # 数值是“沿用上次”的时候要标出来，别让人把旧值当实时；
         # 断开时就别再说“上次读数”四个字了，直接给时间，省得挤到数字上
-        if age >= 60 and pct is not None and (sleeping or not online):
+        if unresponsive and pct is not None and age >= 60:
+            mins = int(age // 60)
+            tail = (Tf("{n} 分钟前", n=mins) if mins < 60
+                    else Tf("{n} 小时前", n=mins // 60))
+            sub = Tf("未响应 · 上次 {ago}", ago=tail)
+        elif age >= 60 and pct is not None and (sleeping or not online):
             mins = int(age // 60)
             tail = (Tf("{n} 分钟前", n=mins) if mins < 60
                     else Tf("{n} 小时前", n=mins // 60))
