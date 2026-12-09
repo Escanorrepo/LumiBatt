@@ -451,6 +451,8 @@ class Tile(QFrame):
         self.setFixedHeight(TILE_H)
         themed(self, "Tile{{background:{SEG};border-radius:18px;}}")
         self.dev_id = None
+        self.order_key = None
+        self.kind = None
         self.menu_cb = None
         self._pods_mode = False
         self._sub_text = ""
@@ -616,7 +618,7 @@ class Tile(QFrame):
     def update_row(self, label, model, pct, online, charging, kind,
                    transport=None, age=0, estimate="", dev_id=None,
                    stub=False, sleeping=False, full=False, last_pct=None,
-                   unresponsive=False):
+                   unresponsive=False, order_key=None):
         ink = INK if (online or stub or sleeping) else INK2
         # 休眠时保留本来该有的颜色（由圆环自己压半透明），灰成一片反而看不出电量
         color = level_color(pct, charging) if (online or sleeping) else INK2
@@ -628,7 +630,9 @@ class Tile(QFrame):
                "border-radius:18px;}}"
                if stub else "Tile{{background:{SEG};border-radius:18px;}}")
         self.dev_id = dev_id
-        self.more.setVisible(bool(dev_id) and not stub)
+        self.order_key = order_key or dev_id
+        self.kind = kind
+        self.more.setVisible(bool(self.order_key) and not stub)
         self._raw_name = label
         self._raw_model = model or ""
         self._ink = ink
@@ -775,8 +779,8 @@ class Tile(QFrame):
             text, Qt.ElideRight, avail))
 
     def _open_menu(self, global_pos):
-        if self.menu_cb and self.dev_id:
-            self.menu_cb(self.dev_id, global_pos)
+        if self.menu_cb and self.order_key:
+            self.menu_cb(self.dev_id, global_pos, self.order_key, self.kind)
 
     # ---------------------------------------------------------- 就地改名
     def begin_rename(self):
@@ -876,15 +880,15 @@ class Tile(QFrame):
 
     def contextMenuEvent(self, ev):
         """右键卡片也出同一个菜单：⋯ 藏在悬停里，右键是兜底入口。"""
-        if self.menu_cb and self.dev_id:
-            self.menu_cb(self.dev_id, ev.globalPos())
+        if self.menu_cb and self.order_key:
+            self.menu_cb(self.dev_id, ev.globalPos(), self.order_key, self.kind)
             ev.accept()
             return
         super().contextMenuEvent(ev)
 
     def enterEvent(self, ev):
         super().enterEvent(ev)
-        if self.dev_id:
+        if self.order_key:
             self.more.raise_()
             self.more.show()
 

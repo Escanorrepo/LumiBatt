@@ -94,7 +94,7 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.26"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.28"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
 
@@ -407,6 +407,11 @@ def _distinguish(rows):
             r = (f"{r[0]}-{idx[key]}",) + tuple(r[1:])
         out.append(r)
     return out
+
+
+def _row_order_key(row):
+    """卡片排序用的键：真实设备用 dev_id，通用 HID 卡用 UI 排序键。"""
+    return (row[15] if len(row) > 15 else None) or row[9]
 
 
 def _norm_name(text):
@@ -766,7 +771,7 @@ class App:
                               getattr(rt, "transport", None), age, est,
                               rt.id, False, sleeping,
                               bool(getattr(rt, "full", False)), last_pct,
-                              unresponsive))
+                              unresponsive, rt.id))
             if kind == "kb":
                 for kb in keyboards:
                     product = kb["product"] or ""
@@ -777,8 +782,15 @@ class App:
                     model = product if kb["vendor"] else ""
                     if generic:
                         vendor, model = "无线键盘", ""
+                    # 通用 HID 卡没有配置 id；给一个只用于排序的稳定键，
+                    # 这样有线和无线键盘都能进“调整顺序”，但不参与轮询。
+                    kb_key = "ui_kb_%04X_%04X_%s_%s" % (
+                        _as_int(kb.get("vid")), _as_int(kb.get("pid")),
+                        _norm_name(kb.get("transport")),
+                        _norm_name(product)[:16])
                     group.append((vendor, model, None, True, False, kind,
-                                  kb["transport"], 0, "", None, False, False))
+                                  kb["transport"], 0, "", None, False, False,
+                                  None, None, False, kb_key))
             if kind == "hs":
                 # 连着、但不报电量的蓝牙音响/耳机：和键盘一样只给"怎么连的"。
                 # 断开就不在 scan() 的结果里，卡片跟着消失，不占位。
@@ -790,11 +802,13 @@ class App:
                         continue
                     seen_hs.add(au.get("name"))
                     group.append((au.get("name") or "蓝牙音频", "", None, True,
-                                  False, kind, "蓝牙", 0, "", None, False, False))
+                                  False, kind, "蓝牙", 0, "", None, False, False,
+                                  None, None, False,
+                                  "ui_hs_" + _norm_name(au.get("name"))[:24]))
             order = ((self.cfg.get("app") or {}).get("order") or {}).get(kind)
             if order:
                 rank = {d: i for i, d in enumerate(order)}
-                group.sort(key=lambda r: rank.get(r[9], len(rank)))
+                group.sort(key=lambda r: rank.get(_row_order_key(r), len(rank)))
             out.append(_distinguish(group))
         return out
 
@@ -872,11 +886,30 @@ class App:
     def hidden_specs(self):
         return [d for d in self.cfg.get("devices", []) if d.get("hidden")]
 
-    def on_device_menu(self, dev_id, global_pos):
-        """卡片上的 ⋯ / 右键：隐藏（保留配置和历史）或彻底移除。"""
+    def on_device_menu(self, dev_id, global_pos, order_key=None, kind_hint=None):
+        """卡片上的 ⋯ / 右键：隐藏（保留配置和历史）或彻底移除。
+
+        有线键盘这类通用 HID 卡没有真实设备 id，只有排序键：给它一个
+        精简菜单，只提供“调整顺序”，不伪造重命名/移除/低电提醒。
+        """
         spec = next((d for d in self.cfg.get("devices", [])
                      if d.get("id") == dev_id), None)
         if spec is None:
+            if not order_key:
+                return
+            kind = kind_hint or "kb"
+            tab = {"mouse": 0, "kb": 1, "hs": 2, "pad": 3}.get(kind)
+            menu = QMenu(self.popup)
+            act_order = menu.addAction(T("调整顺序…"))
+            try:
+                peer = len([r for r in self.pages()[tab]
+                            if _row_order_key(r)]) if tab is not None else 0
+            except Exception:
+                peer = 0
+            act_order.setEnabled(peer >= 2)
+            pick = menu.exec(global_pos)
+            if pick is act_order:
+                self.open_sort(kind)
             return
         menu = QMenu(self.popup)
         act_rename = menu.addAction(T("重命名"))
@@ -902,7 +935,8 @@ class App:
         menu.addSeparator()
         try:
             tab = {"mouse": 0, "kb": 1, "hs": 2, "pad": 3}.get(kind)
-            peer = len([r for r in self.pages()[tab] if r[9]]) if tab is not None else 0
+            peer = len([r for r in self.pages()[tab]
+                        if _row_order_key(r)]) if tab is not None else 0
         except Exception:
             peer = 0
         act_order = menu.addAction(T("调整顺序…"))
@@ -2744,7 +2778,8 @@ class App:
         tab = {"mouse": 0, "kb": 1, "hs": 2, "pad": 3}.get(kind)
         if tab is None:
             return
-        items = [(r[9], r[0]) for r in self.pages()[tab] if r[9]]
+        items = [(_row_order_key(r), r[0]) for r in self.pages()[tab]
+                 if _row_order_key(r)]
         if len(items) < 2:
             return
 
