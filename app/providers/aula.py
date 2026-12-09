@@ -258,9 +258,23 @@ class AulaKeyboardProvider(Provider):
         if self.dev is None:
             return None
 
+        vid = getattr(self.dev, "vid", 0)
+        pid = getattr(self.dev, "pid", 0)
+        page = int(getattr(self.dev, "usage_page", 0) or 0)
+        out_len = int(getattr(self.dev, "output_len", 0) or 0)
+        wireless = ((vid, pid) == (AULA_WL_VID, AULA_WL_PID)
+                    or (page == 0xFF02 and out_len == 20))
+        c_mode = ((vid, pid) == (AULA_C_VID, AULA_C_PID)
+                  or (page == 0xFF68 and out_len == 65))
+        c_dongle = ((vid, pid) == (AULA_C_DONGLE_VID, AULA_C_DONGLE_PID)
+                    or (page == 0xFF80 and out_len == 33))
+        sonix = (vid, pid) == (SONIX_VID, SONIX_PID)
+
         # 接收器上的键盘：错过冷却期就沿用上次真实读数，并明确标成 hold。
         # Runtime 会把它显示成“上次 X 分钟前”，不会当成刚读到的。
-        if (self._last is not None
+        # CompX 2.4G（F87Pro/F75）例外：hold 会被 Runtime 当成“休眠中”，
+        # 但键盘其实醒着；这条通道必须每次真问，读不到才由 fails 判休眠。
+        if (self._last is not None and not wireless
                 and time.monotonic() - self._last_mono < RECEIVER_ASK_SEC):
             return Reading(self._last, charging=None, source="aula-hold",
                            raw="cached")
@@ -268,17 +282,6 @@ class AulaKeyboardProvider(Provider):
         if not self._ensure():
             return None
 
-        vid = getattr(self.dev, "vid", 0)
-        pid = getattr(self.dev, "pid", 0)
-        page = int(getattr(self.dev, "usage_page", 0) or 0)
-        out_len = int(getattr(self.dev, "output_len", 0) or 0)
-        c_mode = ((vid, pid) == (AULA_C_VID, AULA_C_PID)
-                  or (page == 0xFF68 and out_len == 65))
-        c_dongle = ((vid, pid) == (AULA_C_DONGLE_VID, AULA_C_DONGLE_PID)
-                    or (page == 0xFF80 and out_len == 33))
-        sonix = (vid, pid) == (SONIX_VID, SONIX_PID)
-        wireless = ((vid, pid) == (AULA_WL_VID, AULA_WL_PID)
-                    or (page == 0xFF02 and out_len == 20))
         attempts = 3 if wireless else 2
         for attempt in range(attempts):
             if c_mode:

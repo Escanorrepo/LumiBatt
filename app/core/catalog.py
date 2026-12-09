@@ -142,7 +142,7 @@ _CATALOG = [
 
     # ---- AULA / 狼蛛 CompX 2.4G 键盘（F87Pro 本机实测，F75/F99 Pro 同协议）
     Entry(0x3554, "FA09", "AULA 狼蛛 / CompX",
-          "F87Pro / F75 / F99 Pro 2.4G 键盘", "aula", 0xFF02, "keyboard", "A",
+          "F87Pro / F75 / F99 Pro 2.4G 键盘", "aula", 0xFF02, "kb", "A",
           min_input_len=20, min_output_len=20,
           product_hint=("2.4g wireless receiver", "2.4g keyboard"),
           fields={"usage": 0x0002, "input_len": 20, "output_len": 20,

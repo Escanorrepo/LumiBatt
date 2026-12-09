@@ -94,7 +94,7 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.23"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.24"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
 

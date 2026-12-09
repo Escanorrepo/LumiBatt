@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/release-1.6.23-blue)
+![Version](https://img.shields.io/badge/release-1.6.24-blue)
 
 ![LumiBatt 设备面板](docs/dev_home.png)
 
@@ -175,7 +175,7 @@ installer\                Inno Setup 与构建脚本
 py -3 -m unittest discover -s tests -t .
 ```
 
-当前回归：**179 条通过（GUI 测试在无 PySide6 环境时跳过）**。覆盖充电假跳变、协议帧、型号门禁、配置迁移、历史会话、i18n、版本号进位、更新包 SHA-256 等。
+当前回归：**180 条通过（GUI 测试在无 PySide6 环境时跳过）**。覆盖充电假跳变、协议帧、型号门禁、配置迁移、历史会话、i18n、版本号进位、更新包 SHA-256 等。
 
 ## 隐私与安全
 
@@ -207,4 +207,4 @@ py -3 -m unittest discover -s tests -t .
 
 ## 版本号
 
-按微信式 `主.次.修订`：`1.6.23`，修订最多到 99，再进 `1.7.0`。不补零。
+按微信式 `主.次.修订`：`1.6.24`，修订最多到 99，再进 `1.7.0`。不补零。

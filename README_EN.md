@@ -43,7 +43,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1
 py -3 -m unittest discover -s tests -t .
 ```
 
-179 tests pass; GUI tests are skipped when PySide6 is unavailable.
+180 tests pass; GUI tests are skipped when PySide6 is unavailable.
 
 ## Privacy
 

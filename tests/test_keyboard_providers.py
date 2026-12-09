@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -150,6 +151,28 @@ class AulaTests(unittest.TestCase):
         self.assertIsNone(got.charging)
         self.assertEqual(got.source, "aula-wl")
         self.assertEqual(got.raw, "20B")
+
+    def test_aula_wl_does_not_return_cached_hold(self):
+        """2.4G 键盘醒着时不能用 hold 缓存，否则 UI 会误标“休眠中”。"""
+        class FakeChannel:
+            calls = 0
+
+            def transact(self, req, match=None, timeout=0):
+                self.calls += 1
+                return bytes([0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x01]
+                             + [0] * 11 + [0x8C])
+
+        p = AulaKeyboardProvider()
+        p.dev = a_dev(0x3554, 0xFA09, 0xFF02, 20, "2.4G Wireless Receiver",
+                      usage=2)
+        p._ch = FakeChannel()
+        p._last = 50
+        p._last_mono = time.monotonic()
+        got = p.read()
+        self.assertIsNotNone(got)
+        self.assertEqual(got.pct, 100)
+        self.assertEqual(got.source, "aula-wl")
+        self.assertEqual(p._ch.calls, 1)
 
     def test_cable_endpoint_marks_charging_without_inventing_pct(self):
         """F87 Pro V2 C 的有线端点：协议没有充电位，但插线就是充电。
@@ -318,7 +341,7 @@ class CatalogGateTests(unittest.TestCase):
             a_dev(0x3554, 0xFA09, 0xFF02, 20, "2.4G Wireless Receiver", usage=2))
         self.assertIsNotNone(spec)
         self.assertEqual(spec["provider"], "aula")
-        self.assertEqual(spec["kind"], "keyboard")
+        self.assertEqual(spec["kind"], "kb")
         self.assertEqual(spec["usage_page"], "0xFF02")
         # 同一个 VID/PID 下的 17 字节鼠标集合不能当成键盘电量通道
         self.assertIsNone(catalog.suggest_spec(
