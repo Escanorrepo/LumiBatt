@@ -62,7 +62,9 @@ _CATALOG = [
 
     # ---- ATK / VXE：0xFF02 厂商通道，17 字节
     Entry(0x373B, "101B", "ATK", "X1 PRO MAX", "atk", 0xFF04, "mouse", "A",
-          min_input_len=17),
+          min_input_len=17, fields={"link": "atk_x1_pro_max"}),
+    Entry(0x373B, "1017", "ATK", "X1 PRO MAX 有线", "atk", 0xFF04, "mouse", "B",
+          min_input_len=17, fields={"link": "atk_x1_pro_max"}),
     Entry(0x373B, "1178", "ATK", "8K Nano 接收器", "atk", 0xFF04, "mouse", "B", min_input_len=17),
     Entry(0x373B, "1216", "ATK", "NANO 接收器", "atk", 0xFF04, "mouse", "B", min_input_len=17),
     Entry(0x373B, "124F", "ATK", "8K 接收器", "atk", 0xFF04, "mouse", "B", min_input_len=17),

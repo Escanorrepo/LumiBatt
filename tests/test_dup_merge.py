@@ -44,6 +44,18 @@ class ShadowTests(unittest.TestCase):
         self.assertFalse(self.m._is_shadowed(None, False, 0x046D,
                                              "MX Master 3", set()))
 
+    def test_old_connection_with_last_reading_is_shadowed_by_live_link(self):
+        # 8K 2.4G 的 ATK 鼠标切到有线后，旧条目还留着上次电量；
+        # 同组的新连接一旦在线，旧卡必须隐藏，不能显示“已断开”。
+        self.assertTrue(self.m._is_shadowed(
+            95, False, 0x373B, "ATK 鼠标", set(),
+            link="atk_x1_pro_max", live_links={"atk_x1_pro_max"}))
+
+    def test_no_live_link_keeps_old_reading(self):
+        self.assertFalse(self.m._is_shadowed(
+            95, False, 0x373B, "ATK 鼠标", set(),
+            link="atk_x1_pro_max", live_links=set()))
+
 
 if __name__ == "__main__":
     unittest.main()

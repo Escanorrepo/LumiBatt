@@ -94,7 +94,7 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 ICON_DIR = os.path.join(ROOT, "icons")
 DATA_DIR = os.path.join(ROOT, "data")
 LOG_PATH = os.path.join(DATA_DIR, "app.log")
-APP_VERSION = "1.6.30"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
+APP_VERSION = "1.6.31"         # 主.次.修订，像微信 8.0.1 那样不补零；99 之后进 1.7.0
 # 设置里「主题」那一行显示的文案，键是 config 里 app.theme 的取值
 THEME_LABEL = {"auto": "跟随系统", "light": "浅色", "dark": "深色"}
 
@@ -419,13 +419,38 @@ def _norm_name(text):
     return re.sub(r"[\s\-_·（）()]+", "", str(text or "").lower())
 
 
-def _is_shadowed(pct, online, vid, label, live_keys):
+def _physical_link(rt):
+    """同一只鼠标的有线/接收器连接变体共用的小组键。
+
+    旧配置没有写 link，就按 VID/PID 回查型号目录。找不到组键就返回空，
+    不影响任何单设备行为。
+    """
+    link = rt.spec.get("link")
+    if link:
+        return str(link)
+    vid = _as_int(rt.spec.get("vid"))
+    pid = _as_int(rt.spec.get("pid"))
+    entry = catalog.lookup(vid, pid) if vid and pid else None
+    if entry is None:
+        return ""
+    return str((entry.fields or {}).get("link") or "")
+
+
+def _is_shadowed(pct, online, vid, label, live_keys, link="", live_links=()):
     """这条是不是“同一台设备换连接方式”留下的旧条目。
 
     只有“自己没读数、又不在线，且同厂商同名字有另一条活着”才算。
     两条都活着就都显示——宁可多一张卡，也不把两台真设备合并成一台。
+
+    对 ATK X1 PRO MAX 这类明确登记了 link 的型号，还要处理“旧连接方式
+    已经读到过电量、断开后仍留着上次读数”的情况：只要同组的另一条在线，
+    旧卡也应该隐藏，否则有线/2.4G 一换就会出现一张灰的“已断开”卡。
     """
-    return (pct is None and not online
+    if online:
+        return False
+    if link and link in live_links:
+        return True
+    return (pct is None
             and (vid, _norm_name(label)) in live_keys)
 
 
@@ -688,10 +713,15 @@ class App:
         # 这里按「同厂商 + 同名字」认出“活着的那条”，旧条目就不再画卡。
         # 只做显示合并，读数和历史都不动：卡片上的数字永远来自有读数的那条。
         live_keys = set()
+        live_links = set()
         for rt in self.runtimes:
             if rt.pct is not None or rt.online:
                 live_keys.add((_as_int(rt.spec.get("vid")),
                                _norm_name(rt.label)))
+            if rt.online:
+                link = _physical_link(rt)
+                if link:
+                    live_links.add(link)
         now = time.time()
         out = []
         for name, kind in slots:
@@ -702,7 +732,9 @@ class App:
                 if k != kind:
                     continue
                 pair = (_as_int(rt.spec.get("vid")), _as_int(rt.spec.get("pid")))
-                if _is_shadowed(rt.pct, rt.online, pair[0], rt.label, live_keys):
+                if _is_shadowed(rt.pct, rt.online, pair[0], rt.label, live_keys,
+                                link=_physical_link(rt),
+                                live_links=live_links):
                     continue        # 换连接方式留下的旧条目，不画第二张卡
                 # 断开后保留最后一次读数：内存里有就用内存的，
                 # 重启后内存是空的，就翻历史里最后一条（不写 config，省盘）
@@ -2589,6 +2621,18 @@ class App:
             focus = next((r for r in self.runtimes
                           if r.id == self._focus_id and r.pct is not None
                           and getattr(r, "level_trusted", True)), None)
+            if focus is not None and not focus.online:
+                # 同一只鼠标从 2.4G 切到有线后，旧连接条目还留着上次读数。
+                # 面板会把旧卡隐藏，托盘也不能继续跟着这张灰卡走。
+                link = _physical_link(focus)
+                if link:
+                    alt = next((r for r in self.runtimes
+                                if r.online and r.pct is not None
+                                and getattr(r, "level_trusted", True)
+                                and _physical_link(r) == link), None)
+                    if alt is not None:
+                        self._focus_id = alt.id
+                        focus = alt
         if focus is not None:
             self.tray.setIcon(self._icon(focus.pct,
                                          low=focus.pct <= low_limit,
